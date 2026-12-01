@@ -257,17 +257,23 @@ def score_precip(
     }
 
 
+# Reset evaluation from this point forward; older log lines stay on disk for potential future training.
+SCORE_FROM_UTC = datetime(2026, 12, 1, 15, 45, tzinfo=timezone.utc)
+
+
 def build_performance(log_path: Path, days: int) -> dict:
-    # Clean slate: only forecasts made with the devil are scored. Older log lines are kept,
-    # since they hold SMHI forecasts we may train on later.
+    # Clean slate: only forecasts made from SCORE_FROM_UTC (and with the devil live) are scored.
+    # Older log lines are kept, since they hold SMHI forecasts we may train on later.
     rows = drop_duplicate_rows(read_log(log_path))
-    start = devil_live_from(rows) or datetime.now(timezone.utc)  # nothing to score until the devil is live
+    start = max(devil_live_from(rows) or datetime.now(timezone.utc), SCORE_FROM_UTC)
     try:
         obs = fetch_recent_obs()
     except requests.RequestException:
         obs = {}  # SMHI briefly down: build the page without scores; the next run adds them again
     result = score(rows, obs, days, issued_from=start)
     p_start = precip_live_from(rows)
+    if p_start is not None:
+        p_start = max(p_start, SCORE_FROM_UTC)
     try:
         precip_obs = fetch_recent_precip_obs() if p_start is not None else {}
     except requests.RequestException:

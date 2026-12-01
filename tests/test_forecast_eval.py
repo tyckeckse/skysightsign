@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import sys
 import tempfile
 import unittest
@@ -139,6 +140,31 @@ class BuildPerformanceTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp,                 mock.patch.object(forecast_eval, "fetch_recent_obs", side_effect=down):
             result = forecast_eval.build_performance(Path(tmp) / "log.jsonl", days=30)
         self.assertEqual(result["overall"]["n"], 0)
+
+    def test_skips_cloud_and_precip_before_score_from_utc(self):
+        old_row = {
+            "issued_at_utc": "2026-12-01T15:01:00Z",
+            "time_utc": "2026-12-01T16:00:00Z",
+            "pred_cloud": 80.0,
+            "p_overcast": 0.7,
+            "om_cloud": 90.0,
+            "smhi_cloud": 100.0,
+            "pred_precip": "Regn",
+            "om_precip": "Regn",
+            "smhi_precip": "Regn",
+        }
+        obs = {"2026-12-01T16:00": 100.0}
+        precip_obs = {"2026-12-01T16:00": "Regn"}
+        with tempfile.TemporaryDirectory() as tmp:
+            log_path = Path(tmp) / "log.jsonl"
+            log_path.write_text(json.dumps(old_row) + "\n", encoding="utf-8")
+            with (
+                mock.patch.object(forecast_eval, "fetch_recent_obs", return_value=obs),
+                mock.patch.object(forecast_eval, "fetch_recent_precip_obs", return_value=precip_obs),
+            ):
+                result = forecast_eval.build_performance(log_path, days=30)
+        self.assertEqual(result["overall"]["n"], 0)
+        self.assertEqual(result["precip"]["n"], 0)
 
 
 if __name__ == "__main__":
