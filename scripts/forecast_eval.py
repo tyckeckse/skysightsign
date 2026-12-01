@@ -262,7 +262,11 @@ def build_performance(log_path: Path, days: int) -> dict:
     # since they hold SMHI forecasts we may train on later.
     rows = drop_duplicate_rows(read_log(log_path))
     start = devil_live_from(rows) or datetime.now(timezone.utc)  # nothing to score until the devil is live
-    result = score(rows, fetch_recent_obs(), days, issued_from=start)
+    try:
+        obs = fetch_recent_obs()
+    except requests.RequestException:
+        obs = {}  # SMHI briefly down: build the page without scores; the next run adds them again
+    result = score(rows, obs, days, issued_from=start)
     p_start = precip_live_from(rows)
     try:
         precip_obs = fetch_recent_precip_obs() if p_start is not None else {}

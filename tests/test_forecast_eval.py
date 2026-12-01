@@ -1,7 +1,9 @@
 from __future__ import annotations
 
 import sys
+import tempfile
 import unittest
+from unittest import mock
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -129,6 +131,14 @@ class PrecipScoreTest(unittest.TestCase):
         self.assertEqual(ufc.smhi_symbol_to_precip(13), "Snoblandat")
         self.assertEqual(ufc.smhi_symbol_to_precip(26), "Sno")
         self.assertIsNone(ufc.smhi_symbol_to_precip(None))
+
+
+class BuildPerformanceTest(unittest.TestCase):
+    def test_smhi_down_builds_without_scores(self):
+        down = forecast_eval.requests.HTTPError("404 Client Error")
+        with tempfile.TemporaryDirectory() as tmp,                 mock.patch.object(forecast_eval, "fetch_recent_obs", side_effect=down):
+            result = forecast_eval.build_performance(Path(tmp) / "log.jsonl", days=30)
+        self.assertEqual(result["overall"]["n"], 0)
 
 
 if __name__ == "__main__":
