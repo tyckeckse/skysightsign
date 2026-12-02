@@ -49,6 +49,7 @@ from precip_model import (
     PRECIP_MODEL_FILE,
     fetch_smhi_precip_obs,
     precip_duel,
+    retune_live_threshold,
     train_precip_model,
 )
 from mlflow import MlflowClient
@@ -699,6 +700,13 @@ def train() -> None:
         if save_precip:
             precip_booster.save_model(precip_model_path)
             save_meta(precip_meta_path, precip_meta)
+        elif precip_duel_result["champion_logloss"] is not None:
+            # The live model stays, but its threshold is re-picked for accuracy on the hours it has not seen.
+            precip_champion_meta["precip_threshold"] = retune_live_threshold(
+                precip_champion, precip_champion_meta, precip_x_val, precip_y_val, precip_val_times
+            )
+            save_meta(precip_meta_path, precip_champion_meta)
+            logger.info(kv(svc="train", event="precip_threshold_retuned", precip_threshold=precip_champion_meta["precip_threshold"]))
         logger.info(
             kv(
                 svc="train",
