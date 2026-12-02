@@ -15,7 +15,7 @@ from app_server import (
     build_rows,
     enrich_rows,
 )
-from forecast_eval import build_performance
+from forecast_eval import SCORE_FROM_UTC, build_performance
 from model_status import build_model_status
 from static_page import API_DIR, static_page, write_page  # noqa: F401 (static_page is re-exported)
 
@@ -41,6 +41,7 @@ def build_payloads() -> dict[str, dict]:
             mlflow_db_path=MLFLOW_DB_PATH,
             train_state_path=TRAIN_STATE_PATH,
             limit=MODEL_RUNS,
+            runs_from=SCORE_FROM_UTC,
         ),
     }
 

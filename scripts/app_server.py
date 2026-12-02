@@ -16,7 +16,7 @@ from urllib.parse import parse_qs, unquote, urlparse
 import numpy as np
 import requests
 import xgboost as xgb
-from forecast_eval import build_performance
+from forecast_eval import SCORE_FROM_UTC, build_performance
 from icon_features import ICON_FEATURES, add_icon_features
 from log_utils import kv, setup_logger
 from model_common import (
@@ -775,6 +775,7 @@ class AppHandler(SimpleHTTPRequestHandler):
                 mlflow_db_path=MLFLOW_DB_PATH,
                 train_state_path=TRAIN_STATE_PATH,
                 limit=limit,
+                runs_from=SCORE_FROM_UTC,
             )
             self.send_json(payload)
         except ValueError as exc:
