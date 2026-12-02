@@ -145,6 +145,13 @@ class PrecipDuelTest(unittest.TestCase):
         self.assertTrue(pm.precip_duel(model, model, other_inputs, self.x, self.y, self.times, 48)["save"])
 
 
+    def test_retune_live_threshold_uses_only_unseen_hours(self):
+        model = self._model(self.y, 30)
+        meta = {**self.meta, "history_end": self.times[59].isoformat()}
+        with mock.patch.object(pm, "choose_precip_threshold", return_value=(0.55, 1.0)) as choose:
+            self.assertEqual(pm.retune_live_threshold(model, meta, self.x, self.y, self.times), 0.55)
+        self.assertEqual(len(choose.call_args.args[1]), 60)
+
 class PrecipIntensityTest(unittest.TestCase):
     def test_snow_uses_snowfall_and_rain_uses_precipitation(self):
         self.assertEqual(pm.precip_intensity("Sno", {"snowfall": 0.1}), "Latt")

@@ -376,6 +376,23 @@ def precip_duel(
     return result
 
 
+def retune_live_threshold(
+    champion: xgb.Booster,
+    champion_meta: dict,
+    x_val: np.ndarray,
+    y_val: np.ndarray,
+    val_times: list[datetime],
+) -> float:
+    """Pick the live model's threshold for accuracy on hours newer than its training data.
+
+    Used when the live model wins the duel, so a better threshold does not wait for a better model.
+    """
+    unseen = np.array([t > datetime.fromisoformat(champion_meta["history_end"]) for t in val_times], dtype=bool)
+    probs = champion.predict(xgb.DMatrix(x_val[unseen], feature_names=PRECIP_FEATURE_ORDER))
+    threshold, _ = choose_precip_threshold(probs, y_val[unseen])
+    return threshold
+
+
 def train_precip_model(
     times: list[str],
     weather: dict[str, np.ndarray],
