@@ -23,6 +23,20 @@ WEATHER_FEATURES = [
     "relative_humidity_2m",
 ]
 
+# Forecast for the hour before and after, so a model can see a front arriving early or late.
+NEIGHBOR_FIELDS = ["cloud_cover", "cloud_cover_low", "precipitation"]
+CLOUD_NEIGHBOR_FEATURES = ["cloud_cover_prev", "cloud_cover_next", "cloud_cover_low_prev", "cloud_cover_low_next"]
+PRECIP_NEIGHBOR_FEATURES = ["precipitation_prev", "precipitation_next"]
+
+
+def add_neighbor_hours(hourly: dict) -> None:
+    """Add <field>_prev and <field>_next series to `hourly`, shifted one step; the series ends become None."""
+    for field in NEIGHBOR_FIELDS:
+        values = list(hourly.get(field) or [])
+        hourly[f"{field}_prev"] = [None] + values[:-1] if values else []
+        hourly[f"{field}_next"] = values[1:] + [None] if values else []
+
+
 SOLAR_MODEL_FILE = "uppsala_solar_model.ubj"
 SOLAR_META_FILE = "uppsala_solar_meta.json"
 DEVIL_MODEL_FILE = "uppsala_overcast_devil.ubj"

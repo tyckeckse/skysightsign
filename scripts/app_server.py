@@ -20,15 +20,18 @@ from forecast_eval import build_performance
 from icon_features import ICON_FEATURES, add_icon_features
 from log_utils import kv, setup_logger
 from model_common import (
+    CLOUD_NEIGHBOR_FEATURES,
     DEVIL_MODEL_FILE,
     PRECIP_META_FILE,
     PRECIP_MODEL_FILE,
+    PRECIP_NEIGHBOR_FEATURES,
     ROOT_DIR,
     SOLAR_META_FILE,
     SOLAR_MODEL_FILE,
     UPPSALA_LAT,
     UPPSALA_LON,
     WEATHER_FEATURES,
+    add_neighbor_hours,
     day_of_year,
     load_meta,
     resolve_meta_path,
@@ -107,7 +110,7 @@ def hourly_is_day(hourly: dict, i: int) -> bool:
 
 def hourly_weather(hourly: dict, i: int) -> dict[str, float | None]:
     weather = {}
-    for name in list(dict.fromkeys(WEATHER_FEATURES + PRECIP_EXTRA_HOURLY + ICON_FEATURES + EXTRA_FEATURES)):
+    for name in list(dict.fromkeys(WEATHER_FEATURES + PRECIP_EXTRA_HOURLY + ICON_FEATURES + EXTRA_FEATURES + CLOUD_NEIGHBOR_FEATURES + PRECIP_NEIGHBOR_FEATURES)):
         values = hourly.get(name) or []
         weather[name] = safe_float(values[i]) if i < len(values) else None
     return weather
@@ -311,6 +314,7 @@ def fetch_forecast() -> dict:
     payload = response.json()
     add_icon_features(FORECAST_URL, params, payload.setdefault("hourly", {}))
     add_extra_cloud(FORECAST_URL, params, payload["hourly"])
+    add_neighbor_hours(payload["hourly"])
     return payload
 
 
@@ -330,6 +334,7 @@ def fetch_daily_forecast(forecast_days: int) -> dict:
     payload = response.json()
     add_icon_features(FORECAST_URL, params, payload.setdefault("hourly", {}))
     add_extra_cloud(FORECAST_URL, params, payload["hourly"])
+    add_neighbor_hours(payload["hourly"])
     return payload
 
 
