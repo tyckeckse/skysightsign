@@ -15,7 +15,7 @@ import numpy as np
 import requests
 import xgboost as xgb
 from icon_features import ICON_FEATURES
-from model_common import PRECIP_META_FILE, PRECIP_MODEL_FILE, WEATHER_FEATURES, time_features
+from model_common import PRECIP_META_FILE, PRECIP_MODEL_FILE, PRECIP_NEIGHBOR_FEATURES, WEATHER_FEATURES, time_features
 
 
 SMHI_WEATHER_URL = "https://opendata-download-metobs.smhi.se/api/version/latest/parameter/13/station/97530/period"
@@ -36,7 +36,7 @@ PRECIP_EXTRA_HOURLY = [
 
 BASE_WEATHER_FEATURES = WEATHER_FEATURES
 
-PRECIP_WEATHER_INPUTS = BASE_WEATHER_FEATURES + PRECIP_EXTRA_HOURLY + ICON_FEATURES
+PRECIP_WEATHER_INPUTS = BASE_WEATHER_FEATURES + PRECIP_EXTRA_HOURLY + ICON_FEATURES + PRECIP_NEIGHBOR_FEATURES
 PRECIP_FEATURE_ORDER = PRECIP_WEATHER_INPUTS + [
     "hour_sin",
     "hour_cos",
@@ -168,7 +168,8 @@ def build_precip_features(
         if not np.all(np.isfinite(req_vals)):
             continue
 
-        icon_vals = [float(weather[name][i]) if name in weather else math.nan for name in ICON_FEATURES]
+        optional = ICON_FEATURES + PRECIP_NEIGHBOR_FEATURES  # may be missing (NaN); XGBoost handles gaps
+        icon_vals = [float(weather[name][i]) if name in weather else math.nan for name in optional]
         iso = raw_time + "Z" if not raw_time.endswith("Z") else raw_time
         dt = datetime.fromisoformat(iso.replace("Z", "+00:00")).astimezone(timezone.utc)
         tf = time_features(dt)

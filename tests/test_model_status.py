@@ -169,6 +169,13 @@ class ModelStatusTests(unittest.TestCase):
             self.assertEqual(precip["run_name"], "first-run")
             self.assertEqual(payload["train_state"]["history_days"], 1400)
 
+            # A start date hides older runs from the list but still finds the active model's run.
+            from datetime import datetime, timezone
+            later = build_model_status(model_dir, mlflow_db, train_state, limit=10, runs_from=datetime.fromtimestamp(1700003000, tz=timezone.utc))
+            self.assertEqual(later["total_runs"], 1)
+            self.assertEqual([r["name"] for r in later["runs"]], ["second-run"])
+            self.assertEqual(later["active_models"]["solar"]["run_name"], "first-run")
+
     def test_handles_missing_files_gracefully(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

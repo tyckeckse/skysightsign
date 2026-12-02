@@ -148,7 +148,7 @@ def _latest_tagged_run(cur: sqlite3.Cursor, exp_id: int, tag_key: str) -> dict[s
     }
 
 
-def _load_mlflow_runs(mlflow_db_path: Path, limit: int) -> tuple[list[dict[str, Any]], int, dict[str, Any]]:
+def _load_mlflow_runs(mlflow_db_path: Path, limit: int, runs_from: datetime | None = None) -> tuple[list[dict[str, Any]], int, dict[str, Any]]:
     empty_latest = {"solar": None, "precip": None}
     if not mlflow_db_path.exists():
         return [], 0, empty_latest
@@ -170,9 +170,11 @@ def _load_mlflow_runs(mlflow_db_path: Path, limit: int) -> tuple[list[dict[str, 
             "precip": _latest_tagged_run(cur, exp_id, "precip_saved"),
         }
 
+        # The run list starts at runs_from, like the scores; the active models above are found regardless.
+        from_ms = int(runs_from.timestamp() * 1000) if runs_from else 0
         total_row = cur.execute(
-            "SELECT COUNT(*) FROM runs WHERE experiment_id = ? AND lifecycle_stage = 'active'",
-            (exp_id,),
+            "SELECT COUNT(*) FROM runs WHERE experiment_id = ? AND lifecycle_stage = 'active' AND start_time >= ?",
+            (exp_id, from_ms),
         ).fetchone()
         total_runs = int(total_row[0]) if total_row else 0
 
@@ -180,11 +182,11 @@ def _load_mlflow_runs(mlflow_db_path: Path, limit: int) -> tuple[list[dict[str, 
             """
             SELECT run_uuid, name, status, start_time, end_time
             FROM runs
-            WHERE experiment_id = ? AND lifecycle_stage = 'active'
+            WHERE experiment_id = ? AND lifecycle_stage = 'active' AND start_time >= ?
             ORDER BY start_time DESC
             LIMIT ?
             """,
-            (exp_id, limit),
+            (exp_id, from_ms, limit),
         ).fetchall()
         if not run_rows:
             return [], total_runs, latest_promoted
@@ -246,11 +248,12 @@ def build_model_status(
     mlflow_db_path: Path,
     train_state_path: Path,
     limit: int = 20,
+    runs_from: datetime | None = None,
 ) -> dict[str, Any]:
     solar_meta = load_meta(model_dir / SOLAR_META_FILE)
     precip_meta = load_meta(model_dir / PRECIP_META_FILE)
     devil_exists = (model_dir / DEVIL_MODEL_FILE).exists()
-    runs, total_runs, latest_promoted = _load_mlflow_runs(mlflow_db_path, limit=limit)
+    runs, total_runs, latest_promoted = _load_mlflow_runs(mlflow_db_path, limit=limit, runs_from=runs_from)
     solar_summary = _summarize_solar_meta(solar_meta, devil_exists=devil_exists)
     if solar_summary is not None and latest_promoted["solar"] is not None:
         solar_summary["run_name"] = latest_promoted["solar"]["name"]

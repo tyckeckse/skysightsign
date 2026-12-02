@@ -21,13 +21,16 @@ import xgboost as xgb
 from icon_features import ICON_FEATURES, add_icon_features
 from log_utils import kv, setup_logger
 from model_common import (
+    CLOUD_NEIGHBOR_FEATURES,
     DEVIL_MODEL_FILE,
+    PRECIP_NEIGHBOR_FEATURES,
     ROOT_DIR,
     SOLAR_META_FILE,
     SOLAR_MODEL_FILE,
     UPPSALA_LAT,
     UPPSALA_LON,
     WEATHER_FEATURES,
+    add_neighbor_hours,
     day_of_year,
     load_meta,
     resolve_meta_path,
@@ -59,14 +62,14 @@ DEFAULT_HISTORY_DAYS = 1400  # ~start of MET Nordic (MEPS) in Open-Meteo forecas
 # Features: past Open-Meteo forecasts. Target: cloud cover observed by SMHI at Uppsala Flygplats.
 FORECAST_HISTORY_URL = "https://historical-forecast-api.open-meteo.com/v1/forecast"
 SMHI_CLOUD_URL = "https://opendata-download-metobs.smhi.se/api/version/latest/parameter/16/station/97530/period"
-DEFAULT_BOOST_ROUNDS = 100
+DEFAULT_BOOST_ROUNDS = 1000  # a ceiling; early stopping picks the real count
 DEFAULT_EARLY_STOPPING_ROUNDS = 30
 DEFAULT_THRESHOLDS = {"mixed_idx": 0.35, "sunny_idx": 0.65}
 DEFAULT_TRAIN_LOG_PATH = ROOT_DIR / "data" / "train_model.log"
 DEFAULT_LOG_LEVEL = "INFO"
 DEFAULT_LOG_EVAL_EVERY = 10
 TRAIN_STATE_PATH = ROOT_DIR / "data" / "train_state.json"
-MODEL_INPUTS = WEATHER_FEATURES + ICON_FEATURES
+MODEL_INPUTS = WEATHER_FEATURES + ICON_FEATURES + CLOUD_NEIGHBOR_FEATURES
 FEATURE_ORDER = MODEL_INPUTS + [
     "hour_sin",
     "hour_cos",
@@ -175,11 +178,12 @@ def fetch_history(history_days: int) -> Dataset:
     hourly = response.json().get("hourly", {})
     add_icon_features(FORECAST_HISTORY_URL, params, hourly, timeout=300)
     add_extra_cloud(FORECAST_HISTORY_URL, params, hourly, timeout=300)
+    add_neighbor_hours(hourly)
 
     times = hourly.get("time", [])
     # dtype=float turns missing (None) values into NaN; build_features skips rows missing MODEL_INPUTS.
     # Extra models (devil-only inputs) may stay NaN: ECMWF's archive starts later than the others.
-    weather_keys = list(dict.fromkeys(MODEL_INPUTS + PRECIP_EXTRA_HOURLY + EXTRA_FEATURES))
+    weather_keys = list(dict.fromkeys(MODEL_INPUTS + PRECIP_EXTRA_HOURLY + PRECIP_NEIGHBOR_FEATURES + EXTRA_FEATURES))
     weather = {name: np.array(hourly.get(name, []), dtype=float) for name in weather_keys}
     is_day = np.array(hourly.get("is_day", []), dtype=float)
 
