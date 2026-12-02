@@ -194,17 +194,20 @@ def _binary_f1(y_true_pos: np.ndarray, y_pred_pos: np.ndarray) -> float:
 
 
 def choose_precip_threshold(probs: np.ndarray, y_true: np.ndarray) -> tuple[float, float]:
-    """Pick the P(precip) threshold that maximizes binary precipitation F1 on held-out hours."""
-    p_precip = 1.0 - np.asarray(probs, dtype=float)[:, CLASS_TO_ID["Inget"]]
-    true_pos = np.asarray(y_true, dtype=int) > 0
+    """Pick the P(precip) threshold that maximizes hourly 4-class accuracy on held-out hours.
+
+    Accuracy is what the page scores. F1 favored catching wet hours and gave too many false rain hours.
+    """
+    y_true = np.asarray(y_true, dtype=int)
     best_t = DEFAULT_PRECIP_THRESHOLD
-    best_f1 = -1.0
+    best_acc = -1.0
     for t in PRECIP_THRESHOLDS:
-        f1 = _binary_f1(true_pos, p_precip >= t)
-        if f1 > best_f1 + 1e-12:
+        preds = [CLASS_TO_ID[classify_precip_probs(p, precip_threshold=t)["precip_label"]] for p in probs]
+        acc = float(np.mean(np.array(preds) == y_true))
+        if acc > best_acc + 1e-12:
             best_t = t
-            best_f1 = f1
-    return best_t, max(0.0, best_f1)
+            best_acc = acc
+    return best_t, max(0.0, best_acc)
 
 
 def classify_precip_probs(
@@ -420,7 +423,7 @@ def train_precip_model(
         verbose_eval=False,
     )
 
-    precip_threshold, tune_precip_f1 = choose_precip_threshold(booster.predict(dtune), y_tune)
+    precip_threshold, tune_accuracy = choose_precip_threshold(booster.predict(dtune), y_tune)
 
     val_probs = booster.predict(dval)
     val_logloss = _multiclass_logloss(val_probs, y_val)
@@ -448,7 +451,7 @@ def train_precip_model(
         "metrics": {
             "val_mlogloss": round(val_logloss, 5),
             "val_accuracy": round(val_accuracy, 4),
-            "tune_precip_f1": round(tune_precip_f1, 4),
+            "tune_accuracy": round(tune_accuracy, 4),
             "val_precip_f1": round(val_precip_f1, 4),
             "val_rain_f1": round(val_rain_f1, 4),
             "val_snow_f1": round(val_snow_f1, 4),

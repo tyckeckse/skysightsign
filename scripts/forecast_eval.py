@@ -259,6 +259,8 @@ def score_precip(
 
 # Reset evaluation from this point forward; older log lines stay on disk for potential future training.
 SCORE_FROM_UTC = datetime(2026, 12, 1, 15, 45, tzinfo=timezone.utc)
+# Precipitation scores restarted separately, when the threshold started to follow accuracy.
+PRECIP_SCORE_FROM_UTC = datetime(2026, 12, 2, 9, 0, tzinfo=timezone.utc)
 
 
 def build_performance(log_path: Path, days: int) -> dict:
@@ -273,7 +275,7 @@ def build_performance(log_path: Path, days: int) -> dict:
     result = score(rows, obs, days, issued_from=start)
     p_start = precip_live_from(rows)
     if p_start is not None:
-        p_start = max(p_start, SCORE_FROM_UTC)
+        p_start = max(p_start, PRECIP_SCORE_FROM_UTC)
     try:
         precip_obs = fetch_recent_precip_obs() if p_start is not None else {}
     except requests.RequestException:

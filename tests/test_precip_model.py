@@ -61,10 +61,10 @@ class ThresholdAndDailyAggregationTest(unittest.TestCase):
             [0.20, 0.05, 0.74, 0.01],
         ])
         y = np.array([0, 0, 1, 2])
-        threshold, f1 = pm.choose_precip_threshold(probs, y)
+        threshold, acc = pm.choose_precip_threshold(probs, y)
         self.assertGreaterEqual(threshold, 0.20)
         self.assertLessEqual(threshold, 0.75)
-        self.assertEqual(f1, 1.0)
+        self.assertEqual(acc, 1.0)
 
     def test_daily_ignores_single_low_confidence_hour(self):
         hours = [
