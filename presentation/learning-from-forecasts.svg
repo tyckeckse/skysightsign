@@ -29,7 +29,7 @@
   <text class="sub" x="95" y="68" text-anchor="middle">"60 % cloud at 14:00"</text>
   <rect class="box" x="10" y="98" width="170" height="56" rx="8"/>
   <text class="label" x="95" y="122" text-anchor="middle">What really happened</text>
-  <text class="sub" x="95" y="140" text-anchor="middle">SMHI: "90 % cloud"</text>
+  <text class="sub" x="95" y="140" text-anchor="middle">SMHI: "88 % cloud"</text>
   <rect class="box hl" x="270" y="60" width="200" height="64" rx="10"/>
   <text class="label" x="370" y="88" text-anchor="middle">Model</text>
   <text class="sub" x="370" y="106" text-anchor="middle">learns the forecast's habits</text>
@@ -39,7 +39,7 @@
   <text class="sub" x="640" y="68" text-anchor="middle">"60 % cloud at 14:00"</text>
   <rect class="box" x="530" y="128" width="220" height="56" rx="8"/>
   <text class="label" x="640" y="152" text-anchor="middle">Corrected forecast</text>
-  <text class="sub" x="640" y="170" text-anchor="middle">"probably 85 % cloud"</text>
+  <text class="sub" x="640" y="170" text-anchor="middle">"probably 88 % cloud"</text>
   <path class="arrow" d="M180,54 L268,84"/>
   <path class="arrow" d="M180,126 L268,100"/>
   <path class="arrow" d="M528,54 L472,84"/>

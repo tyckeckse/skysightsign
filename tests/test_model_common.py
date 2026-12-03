@@ -19,6 +19,14 @@ class ModelCommonTests(unittest.TestCase):
         self.assertAlmostEqual(tf["hour_cos"], -1.0, places=6)
         self.assertAlmostEqual(tf["hour_sin"], 0.0, places=6)
 
+    def test_to_okta_matches_smhi_steps(self) -> None:
+        self.assertEqual(model_common.to_okta([0, 13, 25, 38, 50, 63, 75, 88, 100]).tolist(), list(range(9)))
+
+    def test_forecast_is_the_median_okta(self) -> None:
+        # 40 % clear, 60 % overcast: the median is overcast, not a hedged 60 %.
+        probs = [[0.4, 0, 0, 0, 0, 0, 0, 0, 0.6], [0.1, 0.1, 0.5, 0, 0, 0, 0, 0, 0.3]]
+        self.assertEqual(model_common.cloud_from_okta_probs(probs).tolist(), [100.0, 25.0])
+
     def test_save_and_load_meta_json_replaces_legacy_pickle(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             json_path = Path(tmp) / "uppsala_solar_meta.json"

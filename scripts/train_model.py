@@ -22,7 +22,6 @@ from icon_features import ICON_FEATURES, add_icon_features
 from log_utils import kv, setup_logger
 from model_common import (
     CLOUD_NEIGHBOR_FEATURES,
-    DEVIL_MODEL_FILE,
     PRECIP_NEIGHBOR_FEATURES,
     ROOT_DIR,
     SOLAR_META_FILE,
@@ -31,28 +30,21 @@ from model_common import (
     UPPSALA_LON,
     WEATHER_FEATURES,
     add_neighbor_hours,
+    cloud_from_okta_probs,
     day_of_year,
     load_meta,
     resolve_meta_path,
     save_meta,
     time_features,
+    to_okta,
 )
-from overcast_devil import (
-    EXTRA_FEATURES,
-    add_extra_cloud,
-    apply_devil,
-    choose_threshold,
-    out_of_fold_predictions,
-    overcast_probability,
-    train_devil,
-)
+from extra_models import EXTRA_FEATURES, EXTRA_PRECIP_FEATURES, add_extra_models
 from precip_model import (
     PRECIP_EXTRA_HOURLY,
     PRECIP_META_FILE,
     PRECIP_MODEL_FILE,
     fetch_smhi_precip_obs,
     precip_duel,
-    retune_live_threshold,
     train_precip_model,
 )
 from mlflow import MlflowClient
@@ -70,7 +62,8 @@ DEFAULT_LOG_LEVEL = "INFO"
 DEFAULT_LOG_EVAL_EVERY = 10
 TRAIN_STATE_PATH = ROOT_DIR / "data" / "train_state.json"
 MODEL_INPUTS = WEATHER_FEATURES + ICON_FEATURES + CLOUD_NEIGHBOR_FEATURES
-FEATURE_ORDER = MODEL_INPUTS + [
+# Extra models may be missing (NaN); MODEL_INPUTS must be present.
+FEATURE_ORDER = MODEL_INPUTS + EXTRA_FEATURES + [
     "hour_sin",
     "hour_cos",
     "doy_sin",
@@ -177,13 +170,13 @@ def fetch_history(history_days: int) -> Dataset:
     response.raise_for_status()
     hourly = response.json().get("hourly", {})
     add_icon_features(FORECAST_HISTORY_URL, params, hourly, timeout=300)
-    add_extra_cloud(FORECAST_HISTORY_URL, params, hourly, timeout=300)
+    add_extra_models(FORECAST_HISTORY_URL, params, hourly, timeout=300)
     add_neighbor_hours(hourly)
 
     times = hourly.get("time", [])
     # dtype=float turns missing (None) values into NaN; build_features skips rows missing MODEL_INPUTS.
-    # Extra models (devil-only inputs) may stay NaN: ECMWF's archive starts later than the others.
-    weather_keys = list(dict.fromkeys(MODEL_INPUTS + PRECIP_EXTRA_HOURLY + PRECIP_NEIGHBOR_FEATURES + EXTRA_FEATURES))
+    # Extra models may stay NaN: ECMWF's archive starts later than the others.
+    weather_keys = list(dict.fromkeys(MODEL_INPUTS + PRECIP_EXTRA_HOURLY + PRECIP_NEIGHBOR_FEATURES + EXTRA_FEATURES + EXTRA_PRECIP_FEATURES))
     weather = {name: np.array(hourly.get(name, []), dtype=float) for name in weather_keys}
     is_day = np.array(hourly.get("is_day", []), dtype=float)
 
@@ -218,7 +211,8 @@ def build_features(data: Dataset) -> tuple[np.ndarray, np.ndarray, list[datetime
             continue
 
         tf = time_features(dt)
-        xs.append(weather_values + [tf["hour_sin"], tf["hour_cos"], tf["doy_sin"], tf["doy_cos"]])
+        extra_values = [float(data.weather[name][i]) for name in EXTRA_FEATURES]
+        xs.append(weather_values + extra_values + [tf["hour_sin"], tf["hour_cos"], tf["doy_sin"], tf["doy_cos"]])
         ys.append(float(target))
         keep_times.append(dt)
 
@@ -226,13 +220,6 @@ def build_features(data: Dataset) -> tuple[np.ndarray, np.ndarray, list[datetime
         raise RuntimeError("For fa datapunkter efter filtrering.")
 
     return np.array(xs, dtype=float), np.array(ys, dtype=float), keep_times
-
-
-def extra_matrix(data: Dataset, keep_times: list[datetime]) -> np.ndarray:
-    """Extra models' cloud cover for the rows build_features kept, in the same order (NaN where missing)."""
-    index = {t[:16]: i for i, t in enumerate(data.times)}
-    rows = [index[dt.strftime("%Y-%m-%dT%H:%M")] for dt in keep_times]
-    return np.column_stack([data.weather[name][rows] for name in EXTRA_FEATURES])
 
 
 def split_temporal(x: np.ndarray, y: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
@@ -337,7 +324,6 @@ def parse_args() -> argparse.Namespace:
 
 
 MODEL_NAME = "uppsala-solar"
-DEVIL_FILE = DEVIL_MODEL_FILE
 MIN_UNSEEN_ROWS = 48  # fewer rows than this is too noisy to judge, so the champion stays
 
 
@@ -349,14 +335,23 @@ def setup_mlflow() -> None:
     mlflow.set_experiment(MODEL_NAME)
 
 
-def load_champion(model_path: Path) -> xgb.Booster | None:
-    """The live model file, which is written on every promotion, so no MLflow artifacts are needed."""
+def load_champion(model_path: Path, meta_path: Path) -> xgb.Booster | None:
+    """The live model file, which is written on every promotion, so no MLflow artifacts are needed.
+
+    Only an okta model can be the champion. An older percentage model (with its devil) is replaced
+    without a duel: the okta model beat it offline, and its devil no longer exists to score it fairly.
+    """
     if not model_path.exists():
+        return None
+    try:
+        if load_meta(meta_path).get("cloud_target") != "okta":
+            return None
+    except (OSError, AttributeError, json.JSONDecodeError):
         return None
     # A file that exists but can't be read raises, so a broken file never gets replaced without a duel.
     champion = xgb.Booster()
     champion.load_model(model_path)
-    # The champion may use fewer inputs (e.g. before ICON was added); it is scored on its own columns.
+    # The champion may use fewer inputs; it is scored on its own columns.
     return champion if set(champion.feature_names or []) <= set(FEATURE_ORDER) else None
 
 
@@ -364,19 +359,6 @@ def champion_matrix(champion: xgb.Booster, x: np.ndarray) -> xgb.DMatrix:
     """Pick out the columns the champion was trained on, in its own order."""
     cols = [FEATURE_ORDER.index(name) for name in champion.feature_names]
     return xgb.DMatrix(x[:, cols], feature_names=champion.feature_names)
-
-
-def champion_predictions(champion: xgb.Booster, x: np.ndarray, extra: np.ndarray, meta_path: Path, devil_path: Path) -> np.ndarray:
-    """The live forecast as the app makes it: the champion, plus its devil if it has one."""
-    base = champion.predict(champion_matrix(champion, x))
-    try:
-        meta = load_meta(meta_path)
-        threshold = meta["devil"]["threshold"]
-        devil = xgb.Booster()
-        devil.load_model(devil_path)
-        return apply_devil(base, overcast_probability(devil, x, FEATURE_ORDER, extra, base), threshold)
-    except (OSError, KeyError, TypeError, ValueError, json.JSONDecodeError, xgb.core.XGBoostError):
-        return base  # older champion without a devil (or its devil no longer fits the inputs)
 
 
 def load_history_end(meta_path: Path) -> datetime | None:
@@ -435,7 +417,6 @@ def train() -> None:
         _, model_dir = ensure_dirs()
         model_path = model_dir / SOLAR_MODEL_FILE
         meta_path = model_dir / SOLAR_META_FILE
-        devil_path = model_dir / DEVIL_FILE
         precip_model_path = model_dir / PRECIP_MODEL_FILE
         precip_meta_path = model_dir / PRECIP_META_FILE
 
@@ -457,8 +438,6 @@ def train() -> None:
         x_train, y_train, x_eval, _ = split_temporal(x, y)
         tune, holdout = cloud_evaluation_slices(len(x_train), len(x_eval))
         x_val, y_val = x[tune], y[tune]
-        extra = extra_matrix(data, keep_times)
-        extra_train, extra_val = extra[: len(x_train)], extra[tune]
 
         logger.info(
             kv(
@@ -470,14 +449,15 @@ def train() -> None:
             )
         )
 
-        dtrain = xgb.DMatrix(x_train, label=y_train, feature_names=FEATURE_ORDER)
-        dval = xgb.DMatrix(x_val, label=y_val, feature_names=FEATURE_ORDER)
+        # The model picks one of 9 oktas, as SMHI reports them, and gives a probability for each.
+        dtrain = xgb.DMatrix(x_train, label=to_okta(y_train), feature_names=FEATURE_ORDER)
+        dval = xgb.DMatrix(x_val, label=to_okta(y_val), feature_names=FEATURE_ORDER)
         params = {
-            # Absolute error aims at the median, so clear hours are not pulled up toward the mean.
-            "objective": "reg:absoluteerror",
-            "eval_metric": ["rmse", "mae"],
+            "objective": "multi:softprob",
+            "num_class": 9,
+            "eval_metric": "mlogloss",
             "max_depth": 4,
-            "eta": 0.06,
+            "eta": 0.1,
             "subsample": 0.9,
             "colsample_bytree": 0.9,
             "lambda": 1.0,
@@ -490,7 +470,7 @@ def train() -> None:
                 xgb.callback.EarlyStopping(
                     rounds=args.early_stopping_rounds,
                     data_name="val",
-                    metric_name="mae",
+                    metric_name="mlogloss",
                     save_best=True,
                 )
             )
@@ -504,57 +484,30 @@ def train() -> None:
             verbose_eval=False,
         )
 
-        pred_val = booster.predict(dval)
+        def forecast(model: xgb.Booster, xs: np.ndarray) -> np.ndarray:
+            return cloud_from_okta_probs(model.predict(champion_matrix(model, xs)))
+
+        pred_val = forecast(booster, x_val)
         val_mae = mae(y_val, pred_val)
         val_rmse = rmse(y_val, pred_val)
         val_r2 = r2(y_val, pred_val)
 
-        # Train the devil on out-of-fold forecasts and tune its threshold on the validation window.
-        rounds_used = int(booster.num_boosted_rounds())
-
-        def train_main(xs: np.ndarray, ys: np.ndarray) -> xgb.Booster:
-            dm = xgb.DMatrix(xs, label=ys, feature_names=FEATURE_ORDER)
-            return xgb.train(params, dm, num_boost_round=rounds_used, verbose_eval=False)
-
-        oof_train = out_of_fold_predictions(x_train, y_train, train_main, FEATURE_ORDER)
-        devil = train_devil(x_train, extra_train, oof_train, y_train, FEATURE_ORDER)
-        p_val = overcast_probability(devil, x_val, FEATURE_ORDER, extra_val, pred_val)
-        devil_threshold, tune_mae_without, tune_mae_with = choose_threshold(pred_val, p_val, y_val)
-        final_val = apply_devil(pred_val, p_val, devil_threshold)
-        final_val_mae = mae(y_val, final_val)
-        logger.info(
-            kv(
-                svc="train",
-                event="devil_summary",
-                threshold=devil_threshold,
-                tune_mae_without=round(tune_mae_without, 4),
-                tune_mae_with=round(tune_mae_with, 4),
-                val_mae_without=round(val_mae, 4),
-                val_mae_with=round(final_val_mae, 4),
-                pulled_share=round(float(np.mean(final_val != pred_val)), 4),
-            )
-        )
-
         # Score only holdout rows newer than any data used in the champion's promotion.
         setup_mlflow()
-        champion = load_champion(model_path)
+        champion = load_champion(model_path, meta_path)
         champion_end = load_history_end(meta_path)
         champion_mae: float | None = None
         challenger_mae: float | None = None
         unseen_rows = 0
-        if champion is None or champion_end is None or not devil_path.exists():
+        if champion is None or champion_end is None:
             promote = True
         else:
             unseen = np.array([t > champion_end for t in keep_times[holdout]])
             unseen_rows = int(unseen.sum())
             if unseen_rows >= MIN_UNSEEN_ROWS:
-                x_duel, extra_duel, y_duel = x[holdout][unseen], extra[holdout][unseen], y[holdout][unseen]
-                champion_pred = champion_predictions(champion, x_duel, extra_duel, meta_path, devil_path)
-                challenger_base = booster.predict(xgb.DMatrix(x_duel, feature_names=FEATURE_ORDER))
-                challenger_prob = overcast_probability(devil, x_duel, FEATURE_ORDER, extra_duel, challenger_base)
-                challenger_pred = apply_devil(challenger_base, challenger_prob, devil_threshold)
-                champion_mae = mae(y_duel, champion_pred)
-                challenger_mae = mae(y_duel, challenger_pred)
+                x_duel, y_duel = x[holdout][unseen], y[holdout][unseen]
+                champion_mae = mae(y_duel, forecast(champion, x_duel))
+                challenger_mae = mae(y_duel, forecast(booster, x_duel))
             promote = challenger_mae is not None and challenger_mae < champion_mae
 
         threshold_mixed = existing_mixed
@@ -569,7 +522,7 @@ def train() -> None:
                 rmse=round(val_rmse, 4),
                 r2=round(val_r2, 6),
                 best_iteration=int(booster.best_iteration) if args.early_stopping_rounds > 0 else None,
-                best_val_mae=round(float(booster.best_score), 5) if args.early_stopping_rounds > 0 else None,
+                best_val_mlogloss=round(float(booster.best_score), 5) if args.early_stopping_rounds > 0 else None,
             )
         )
         logger.info(
@@ -583,22 +536,16 @@ def train() -> None:
         )
 
         exported_meta = {
-            "version": 2,
+            "version": 3,
             "feature_order": FEATURE_ORDER,
             "target": "smhi_observed_cloud_cover_pct",
+            "cloud_target": "okta",
             "thresholds": {
                 "sunny_idx": float(threshold_sunny),
                 "mixed_idx": float(threshold_mixed),
                 "source": threshold_source,
             },
             "night_rule": "is_day_from_open_meteo",
-            "devil": {
-                "model_file": DEVIL_FILE,
-                "threshold": devil_threshold,
-                "tune_mae_without": tune_mae_without,
-                "tune_mae_with": tune_mae_with,
-                "val_mae_with": final_val_mae,
-            },
             "metrics": {
                 "mae": val_mae,
                 "rmse": val_rmse,
@@ -610,7 +557,7 @@ def train() -> None:
                 "early_stopping_rounds": int(args.early_stopping_rounds),
                 "best_iteration": int(booster.best_iteration) if args.early_stopping_rounds > 0 else None,
                 "objective": params["objective"],
-                "best_val_mae": float(booster.best_score) if args.early_stopping_rounds > 0 else None,
+                "best_val_mlogloss": float(booster.best_score) if args.early_stopping_rounds > 0 else None,
             },
             "trained_at_utc": datetime.now(timezone.utc).isoformat(),
             "history_start": keep_times[0].isoformat(),
@@ -633,7 +580,6 @@ def train() -> None:
                 val_precip_f1=precip_metrics["val_precip_f1"],
                 val_rain_f1=precip_metrics["val_rain_f1"],
                 val_snow_f1=precip_metrics["val_snow_f1"],
-                precip_threshold=precip_meta["precip_threshold"],
                 train_rows=precip_metrics["train_rows"],
                 val_rows=precip_metrics["val_rows"],
             )
@@ -663,9 +609,6 @@ def train() -> None:
 
         with mlflow.start_run():
             mlflow.log_metrics({"val_mae": val_mae, "val_rmse": val_rmse, "val_r2": val_r2})
-            mlflow.log_metric("val_mae_with_devil", final_val_mae)
-            if devil_threshold is not None:
-                mlflow.log_metric("devil_threshold", devil_threshold)
             mlflow.log_metrics(
                 {
                     "precip_val_mlogloss": float(precip_metrics["val_mlogloss"]),
@@ -673,7 +616,6 @@ def train() -> None:
                     "precip_val_f1": float(precip_metrics["val_precip_f1"]),
                     "precip_rain_f1": float(precip_metrics["val_rain_f1"]),
                     "precip_snow_f1": float(precip_metrics["val_snow_f1"]),
-                    "precip_threshold": float(precip_meta["precip_threshold"]),
                 }
             )
             mlflow.log_metric("unseen_rows", unseen_rows)
@@ -691,7 +633,6 @@ def train() -> None:
                 )
             mlflow.set_tag("objective", params["objective"])
             model_info = mlflow.xgboost.log_model(booster, name="model", registered_model_name=MODEL_NAME)
-            mlflow.xgboost.log_model(devil, name="devil")
             mlflow.xgboost.log_model(precip_booster, name="precip")
             mlflow.log_dict(exported_meta, "meta.json")
             mlflow.log_dict(precip_meta, "precip_meta.json")
@@ -699,18 +640,10 @@ def train() -> None:
         if promote:
             MlflowClient().set_registered_model_alias(MODEL_NAME, "champion", model_info.registered_model_version)
             booster.save_model(model_path)
-            devil.save_model(devil_path)
             save_meta(meta_path, exported_meta)
         if save_precip:
             precip_booster.save_model(precip_model_path)
             save_meta(precip_meta_path, precip_meta)
-        elif precip_duel_result["champion_logloss"] is not None:
-            # The live model stays, but its threshold is re-picked for accuracy on the hours it has not seen.
-            precip_champion_meta["precip_threshold"] = retune_live_threshold(
-                precip_champion, precip_champion_meta, precip_x_val, precip_y_val, precip_val_times
-            )
-            save_meta(precip_meta_path, precip_champion_meta)
-            logger.info(kv(svc="train", event="precip_threshold_retuned", precip_threshold=precip_champion_meta["precip_threshold"]))
         logger.info(
             kv(
                 svc="train",

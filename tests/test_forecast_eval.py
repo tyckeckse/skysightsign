@@ -68,18 +68,18 @@ class DropDuplicateRowsTest(unittest.TestCase):
         self.assertEqual(forecast_eval.drop_duplicate_rows(rows), [rows[0], rows[2], rows[3]])
 
 
-class DevilLiveFromTest(unittest.TestCase):
-    def test_first_row_with_devil_probability(self):
+class OktaLiveFromTest(unittest.TestCase):
+    def test_first_row_from_okta_model(self):
         log = [
-            {"issued_at_utc": "2026-11-20T06:00:00Z", "p_overcast": None},
-            {"issued_at_utc": "2026-11-21T07:00:00Z", "p_overcast": 0.4},
-            {"issued_at_utc": "2026-11-21T06:00:00Z", "p_overcast": 0.1},
+            {"issued_at_utc": "2026-11-20T06:00:00Z", "cloud_model": "percent"},
+            {"issued_at_utc": "2026-11-21T07:00:00Z", "cloud_model": "okta"},
+            {"issued_at_utc": "2026-11-21T06:00:00Z", "cloud_model": "okta"},
             {"issued_at_utc": "2026-11-19T06:00:00Z"},
         ]
-        self.assertEqual(forecast_eval.devil_live_from(log), datetime(2026, 11, 21, 6, 0, tzinfo=timezone.utc))
+        self.assertEqual(forecast_eval.okta_live_from(log), datetime(2026, 11, 21, 6, 0, tzinfo=timezone.utc))
 
-    def test_none_before_devil_is_live(self):
-        self.assertIsNone(forecast_eval.devil_live_from([{"issued_at_utc": "2026-11-20T06:00:00Z"}]))
+    def test_none_before_okta_is_live(self):
+        self.assertIsNone(forecast_eval.okta_live_from([{"issued_at_utc": "2026-11-20T06:00:00Z"}]))
 
 
 class PrecipScoreTest(unittest.TestCase):
@@ -146,7 +146,7 @@ class BuildPerformanceTest(unittest.TestCase):
             "issued_at_utc": "2026-12-01T15:01:00Z",
             "time_utc": "2026-12-01T16:00:00Z",
             "pred_cloud": 80.0,
-            "p_overcast": 0.7,
+            "cloud_model": "okta",
             "om_cloud": 90.0,
             "smhi_cloud": 100.0,
             "pred_precip": "Regn",

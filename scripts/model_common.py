@@ -8,6 +8,8 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
+import numpy as np
+
 
 ROOT_DIR = Path(__file__).resolve().parents[1]
 UPPSALA_LAT = 59.8586
@@ -39,9 +41,26 @@ def add_neighbor_hours(hourly: dict) -> None:
 
 SOLAR_MODEL_FILE = "uppsala_solar_model.ubj"
 SOLAR_META_FILE = "uppsala_solar_meta.json"
-DEVIL_MODEL_FILE = "uppsala_overcast_devil.ubj"
 PRECIP_MODEL_FILE = "uppsala_precip_model.ubj"
 PRECIP_META_FILE = "uppsala_precip_meta.json"
+
+# SMHI reports cloud cover in oktas (eighths of the sky): 0, 13, 25 ... 100 %.
+OKTA_PCT = 12.5
+
+
+def to_okta(cloud_pct):
+    """Observed cloud cover in % -> okta 0..8."""
+    return np.clip(np.rint(np.asarray(cloud_pct, dtype=float) / OKTA_PCT), 0, 8).astype(int)
+
+
+def cloud_from_okta_probs(probs):
+    """Probabilities for okta 0..8 (one row per hour) -> forecast in %, at the median okta.
+
+    The median is the okta where the probabilities, added up from 0, first reach 50 %.
+    It gives the lowest average error, and unlike the mean it does not hedge toward the middle.
+    """
+    median = np.argmax(np.cumsum(np.atleast_2d(probs), axis=1) >= 0.5, axis=1)
+    return median * OKTA_PCT
 
 
 def day_of_year(dt: datetime) -> int:

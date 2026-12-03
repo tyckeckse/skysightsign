@@ -85,7 +85,6 @@ class ModelStatusTests(unittest.TestCase):
             root = Path(tmp)
             model_dir = root / "model"
             model_dir.mkdir()
-            (model_dir / "uppsala_overcast_devil.ubj").write_bytes(b"stub")
 
             (model_dir / "uppsala_solar_meta.json").write_text(
                 json.dumps(
@@ -96,7 +95,6 @@ class ModelStatusTests(unittest.TestCase):
                         "history_end": "2026-11-19T14:00:00+00:00",
                         "feature_order": ["cloud_cover", "hour_sin"],
                         "thresholds": {"sunny_idx": 0.83, "mixed_idx": 0.41, "source": "feedback_calibrated"},
-                        "devil": {"threshold": 0.4, "val_mae_with": 16.858},
                         "metrics": {
                             "objective": "reg:absoluteerror",
                             "train_rows": 13400,
@@ -160,8 +158,6 @@ class ModelStatusTests(unittest.TestCase):
             self.assertEqual(solar["feature_count"], 2)
             self.assertEqual(solar["val_mae"], 17.4)
             self.assertEqual(solar["run_name"], "first-run")
-            self.assertTrue(solar["devil"]["active"])
-            self.assertEqual(solar["devil"]["val_mae_with"], 16.86)
 
             precip = payload["active_models"]["precip"]
             self.assertEqual(precip["val_accuracy"], 89.9)

@@ -96,8 +96,7 @@ def append_forecast_log(payload: dict) -> int:
                     "is_night": is_night,
                     # Cloud fields are kept daytime-only (None at night) so cloud evaluation stays daytime-only.
                     "pred_cloud": None if is_night else row.get("pred_cloud"),
-                    "main_cloud": None if is_night else row.get("main_cloud"),
-                    "p_overcast": None if is_night else row.get("p_overcast"),
+                    "cloud_model": row.get("cloud_model"),
                     "om_cloud": None if is_night else row.get("cloud_cover"),
                     "smhi_cloud": None if is_night else smhi_hour.get("cloud"),
                     "pred_precip": row.get("precip_label"),

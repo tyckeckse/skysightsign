@@ -1,0 +1,67 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="-16 -16 792 262" width="792" height="262" role="img" aria-label="Seven weather models go into the okta model, which gives a probability for each of the nine oktas; the median, 8 of 8, becomes the forecast of 100 percent">
+  <style>
+    .bg { fill: #fffdf8; stroke: #d9d0c3; }
+    .box { fill: #e3ecf2; stroke: #1c4f73; stroke-width: 1.2; }
+    .hl { stroke-width: 2; }
+    .yes { fill: #efe8db; }
+    .label { fill: #1d2a2f; font: 600 13px "Segoe UI", -apple-system, system-ui, sans-serif; }
+    .sub { fill: #617076; font: 11px "Segoe UI", -apple-system, system-ui, sans-serif; }
+    .arrow { stroke: #617076; stroke-width: 1.4; fill: none; marker-end: url(#arrowhead); }
+    .arrowhead { fill: #617076; }
+    .bar { fill: #b9cbd8; }
+    .bar.med { fill: #1c4f73; }
+    .axis { stroke: #b8afa2; stroke-width: 1; }
+    @media (prefers-color-scheme: dark) {
+      .bg { fill: #1d2326; stroke: #33393c; }
+      .box { fill: #23313a; stroke: #8ec1e3; }
+      .yes { fill: #262c2f; }
+      .label { fill: #e6e2da; }
+      .sub, .arrowhead { fill: #9aa6aa; }
+      .arrow { stroke: #9aa6aa; }
+      .bar { fill: #3d4f5a; }
+      .bar.med { fill: #8ec1e3; }
+      .axis { stroke: #4a5154; }
+    }
+  </style>
+  <defs>
+    <marker id="arrowhead" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+      <path class="arrowhead" d="M0,0 L10,5 L0,10 z"/>
+    </marker>
+  </defs>
+
+  <rect class="bg" x="-15.5" y="-15.5" width="791" height="261" rx="10"/>
+  <rect class="box" x="10" y="60" width="170" height="110" rx="8"/>
+  <text class="label" x="95" y="90" text-anchor="middle">Weather forecasts</text>
+  <text class="sub" x="95" y="112" text-anchor="middle">Open-Meteo, ICON</text>
+  <text class="sub" x="95" y="128" text-anchor="middle">+ DMI, GFS, UKMO,</text>
+  <text class="sub" x="95" y="144" text-anchor="middle">Météo-France, ECMWF</text>
+  <rect class="box hl" x="250" y="70" width="180" height="90" rx="10"/>
+  <text class="label" x="340" y="102" text-anchor="middle">Okta model</text>
+  <text class="sub" x="340" y="122" text-anchor="middle">"How many eighths</text>
+  <text class="sub" x="340" y="138" text-anchor="middle">of the sky?"</text>
+  <path class="arrow" d="M180,115 L248,115"/>
+  <path class="arrow" d="M430,115 L498,115"/>
+  <line class="axis" x1="506" y1="168" x2="744" y2="168"/>
+  <rect class="bar" x="510" y="113" width="20" height="55" rx="2"/>
+  <text class="sub" x="520" y="183" text-anchor="middle">0</text>
+  <rect class="bar" x="536" y="160.5" width="20" height="7.5" rx="2"/>
+  <text class="sub" x="546" y="183" text-anchor="middle">1</text>
+  <rect class="bar" x="562" y="163" width="20" height="5" rx="2"/>
+  <text class="sub" x="572" y="183" text-anchor="middle">2</text>
+  <rect class="bar" x="588" y="163" width="20" height="5" rx="2"/>
+  <text class="sub" x="598" y="183" text-anchor="middle">3</text>
+  <rect class="bar" x="614" y="160.5" width="20" height="7.5" rx="2"/>
+  <text class="sub" x="624" y="183" text-anchor="middle">4</text>
+  <rect class="bar" x="640" y="160.5" width="20" height="7.5" rx="2"/>
+  <text class="sub" x="650" y="183" text-anchor="middle">5</text>
+  <rect class="bar" x="666" y="155.5" width="20" height="12.5" rx="2"/>
+  <text class="sub" x="676" y="183" text-anchor="middle">6</text>
+  <rect class="bar" x="692" y="148" width="20" height="20" rx="2"/>
+  <text class="sub" x="702" y="183" text-anchor="middle">7</text>
+  <rect class="bar med" x="718" y="38" width="20" height="130" rx="2"/>
+  <text class="sub" x="728" y="183" text-anchor="middle">8</text>
+  <text class="sub" x="728" y="32" text-anchor="middle">52 %</text>
+  <text class="label" x="510" y="208">Forecast: median 8 of 8 = 100 %</text>
+  <text class="sub" x="510" y="224">(an average would hedge at 68 %)</text>
+  <text class="label" x="510" y="12">Probability per okta</text>
+</svg>
