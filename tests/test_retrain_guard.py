@@ -28,6 +28,8 @@ class LoadChampionTest(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.path = Path(self.tmp.name) / "model.ubj"
+        self.meta = Path(self.tmp.name) / "meta.json"
+        self.meta.write_text('{"cloud_target": "okta"}', encoding="utf-8")
 
     def tearDown(self):
         self.tmp.cleanup()
@@ -38,21 +40,26 @@ class LoadChampionTest(unittest.TestCase):
         xgb.train({"max_depth": 2}, data, num_boost_round=2).save_model(self.path)
 
     def test_missing_file_means_no_champion(self):
-        self.assertIsNone(train_model.load_champion(self.path))
+        self.assertIsNone(train_model.load_champion(self.path, self.meta))
 
     def test_loads_model_with_known_features(self):
         names = train_model.FEATURE_ORDER[:2]
         self._save_model(names)
-        self.assertEqual(train_model.load_champion(self.path).feature_names, names)
+        self.assertEqual(train_model.load_champion(self.path, self.meta).feature_names, names)
+
+    def test_percentage_model_is_replaced_without_a_duel(self):
+        self._save_model(train_model.FEATURE_ORDER[:2])
+        self.meta.write_text('{"target": "smhi_observed_cloud_cover_pct"}', encoding="utf-8")
+        self.assertIsNone(train_model.load_champion(self.path, self.meta))
 
     def test_model_with_unknown_features_is_not_a_champion(self):
         self._save_model(["unknown_a", "unknown_b"])
-        self.assertIsNone(train_model.load_champion(self.path))
+        self.assertIsNone(train_model.load_champion(self.path, self.meta))
 
     def test_unreadable_file_raises_instead_of_forcing_promotion(self):
         self.path.write_bytes(b"broken")
         with self.assertRaises(xgb.core.XGBoostError):
-            train_model.load_champion(self.path)
+            train_model.load_champion(self.path, self.meta)
 
 
 class TrainLockTest(unittest.TestCase):

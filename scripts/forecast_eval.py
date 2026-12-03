@@ -192,9 +192,9 @@ def score(
     }
 
 
-def devil_live_from(log_rows: list[dict]) -> datetime | None:
-    """When the first forecast with the overcast devil was logged (rows with p_overcast), or None if none yet."""
-    issued = [row["issued_at_utc"] for row in log_rows if row.get("p_overcast") is not None and row.get("issued_at_utc")]
+def okta_live_from(log_rows: list[dict]) -> datetime | None:
+    """When the first forecast from the okta cloud model was logged, or None if none yet."""
+    issued = [row["issued_at_utc"] for row in log_rows if row.get("cloud_model") == "okta" and row.get("issued_at_utc")]
     return _parse(min(issued)) if issued else None
 
 
@@ -264,10 +264,10 @@ PRECIP_SCORE_FROM_UTC = datetime(2026, 12, 2, 9, 0, tzinfo=timezone.utc)
 
 
 def build_performance(log_path: Path, days: int) -> dict:
-    # Clean slate: only forecasts made from SCORE_FROM_UTC (and with the devil live) are scored.
+    # Clean slate: only forecasts made from SCORE_FROM_UTC (and with the okta model live) are scored.
     # Older log lines are kept, since they hold SMHI forecasts we may train on later.
     rows = drop_duplicate_rows(read_log(log_path))
-    start = max(devil_live_from(rows) or datetime.now(timezone.utc), SCORE_FROM_UTC)
+    start = max(okta_live_from(rows) or datetime.now(timezone.utc), SCORE_FROM_UTC)
     try:
         obs = fetch_recent_obs()
     except requests.RequestException:

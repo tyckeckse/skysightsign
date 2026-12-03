@@ -1812,10 +1812,9 @@
         const runsChrono = runsNewest.slice().reverse();
 
         if (solar) {
-          const devil = solar.devil || {};
           const changedAt = solar.promoted_at_utc || solar.trained_at_utc;
           const rel = fmtRelativeDays(changedAt);
-          const mae = devil.active && devil.val_mae_with !== null ? devil.val_mae_with : solar.val_mae;
+          const mae = solar.val_mae;
           cards.appendChild(makeModelCard("Molnmodell", solar.run_name || ("v" + (solar.version || "-")), [
             "Byttes senast: " + (changedAt ? fmtDayTime(changedAt) + (rel ? " (" + rel + ")" : "") : "-"),
             "Medelfel: " + fmtNum(mae) + " %"
@@ -1922,7 +1921,7 @@
             dateSpan.textContent = "· " + fmtDateShort(r.start_utc);
             chip.appendChild(dateSpan);
 
-            const mae = typeof r.val_mae_with_devil === "number" ? r.val_mae_with_devil : r.val_mae;
+            const mae = r.val_mae;
             chip.title = (r.name || "-") + " · " + fmtDayTime(r.start_utc) + "\n" + outcome
               + (typeof mae === "number" ? "\nMoln medelfel: " + fmtNum(mae) + " %" : "")
               + (typeof r.precip_val_accuracy === "number" ? "\nNederbörd rätt: " + fmtNum(r.precip_val_accuracy) + " %" : "");
@@ -1934,7 +1933,7 @@
         }
 
         const cloudRuns = runsChrono.map(function (r) {
-          const mae = typeof r.val_mae_with_devil === "number" ? r.val_mae_with_devil : r.val_mae;
+          const mae = r.val_mae;
           return Object.assign({}, r, { effective_mae: mae });
         });
 

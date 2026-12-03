@@ -21,7 +21,6 @@ from icon_features import ICON_FEATURES, add_icon_features
 from log_utils import kv, setup_logger
 from model_common import (
     CLOUD_NEIGHBOR_FEATURES,
-    DEVIL_MODEL_FILE,
     PRECIP_META_FILE,
     PRECIP_MODEL_FILE,
     PRECIP_NEIGHBOR_FEATURES,
@@ -32,13 +31,14 @@ from model_common import (
     UPPSALA_LON,
     WEATHER_FEATURES,
     add_neighbor_hours,
+    cloud_from_okta_probs,
     day_of_year,
     load_meta,
     resolve_meta_path,
     time_features,
 )
 from model_status import build_model_status
-from overcast_devil import DEVIL_MAX_LEAD_HOURS, EXTRA_FEATURES, add_extra_cloud, apply_devil, overcast_probability
+from extra_models import EXTRA_FEATURES, add_extra_cloud
 from precip_model import (
     PRECIP_ACTIVE_LABELS,
     PRECIP_EXTRA_HOURLY,
@@ -50,7 +50,6 @@ from sun_time_utils import parse_utc_ms
 
 MODEL_PATH = ROOT_DIR / "model" / SOLAR_MODEL_FILE
 META_PATH = ROOT_DIR / "model" / SOLAR_META_FILE
-DEVIL_PATH = ROOT_DIR / "model" / DEVIL_MODEL_FILE
 PRECIP_MODEL_PATH = ROOT_DIR / "model" / PRECIP_MODEL_FILE
 PRECIP_META_PATH = ROOT_DIR / "model" / PRECIP_META_FILE
 CACHE_PATH = ROOT_DIR / "data" / "forecast_cache.json"
@@ -183,44 +182,33 @@ def predict_hourly_sun(
     utc_ms: int,
     weather: dict[str, float | None],
     is_day: bool,
-    now_ms: int | None = None,
 ) -> dict[str, Any]:
     if not is_day:
         return {
             "is_night": True,
             "pred_cloud": None,
-            "main_cloud": None,
-            "p_overcast": None,
             "sun_index": None,
             "sun_label": "Natt",
         }
 
     feature_order = meta.get("feature_order", [])
     fv = feature_vector(utc_ms, weather, feature_order)
-    # ICON gaps (beyond its ~7-day range, or ICON unreachable) go in as NaN, which XGBoost can handle.
-    missing = [name for name, value in zip(feature_order, fv) if value is None and name not in ICON_FEATURES]
+    # ICON and extra-model gaps (beyond their range, or unreachable) go in as NaN, which XGBoost can handle.
+    optional = set(ICON_FEATURES) | set(EXTRA_FEATURES)
+    missing = [name for name, value in zip(feature_order, fv) if value is None and name not in optional]
     if missing:
         raise RuntimeError("Forecast-data saknar värden: " + ", ".join(missing))
 
     x = np.array([fv], dtype=float)
-    main_cloud = float(booster.predict(xgb.DMatrix(x, feature_names=feature_order))[0])
-    pred_cloud = main_cloud
-    p_overcast = None
-    devil = meta.get("_devil_booster")
-    threshold = (meta.get("devil") or {}).get("threshold")
-    now_ms = int(datetime.now(timezone.utc).timestamp() * 1000) if now_ms is None else now_ms
-    within_horizon = (utc_ms - now_ms) <= DEVIL_MAX_LEAD_HOURS * 3_600_000
-    if devil is not None and within_horizon:
-        # The devil gets a vote before the forecast is locked: pull to 100 if it is sure enough of overcast.
-        extra = np.array([[safe_float(weather.get(name)) for name in EXTRA_FEATURES]], dtype=float)
-        p_overcast = float(overcast_probability(devil, x, feature_order, extra, np.array([main_cloud]))[0])
-        pred_cloud = float(apply_devil(np.array([main_cloud]), np.array([p_overcast]), threshold)[0])
+    out = booster.predict(xgb.DMatrix(x, feature_names=feature_order))
+    if meta.get("cloud_target") == "okta":
+        pred_cloud = float(cloud_from_okta_probs(out)[0])
+    else:
+        pred_cloud = float(out[0])  # older percentage model, until the next training replaces it
     sun_index = sun_index_from_cloud(pred_cloud)
     return {
         "is_night": False,
         "pred_cloud": pred_cloud,
-        "main_cloud": main_cloud,
-        "p_overcast": p_overcast,
         "sun_index": sun_index,
         "sun_label": classify_from_sun_index(meta, sun_index),
     }
@@ -234,13 +222,11 @@ def load_model() -> tuple[xgb.Booster, dict]:
             raise FileNotFoundError("Saknar modellfiler. Kör: python scripts\\train_model.py")
 
         resolved_precip_meta = resolve_meta_path(PRECIP_META_PATH)
-        devil_mtime = DEVIL_PATH.stat().st_mtime_ns if DEVIL_PATH.exists() else 0
         precip_model_mtime = PRECIP_MODEL_PATH.stat().st_mtime_ns if PRECIP_MODEL_PATH.exists() else 0
         precip_meta_mtime = resolved_precip_meta.stat().st_mtime_ns if resolved_precip_meta is not None else 0
         current_sig = (
             MODEL_PATH.stat().st_mtime_ns,
             resolved_meta_path.stat().st_mtime_ns,
-            devil_mtime,
             precip_model_mtime,
             precip_meta_mtime,
         )
@@ -258,12 +244,6 @@ def load_model() -> tuple[xgb.Booster, dict]:
             meta = load_meta(META_PATH)
             if meta is None:
                 raise RuntimeError(f"Ogiltig metadatafil: {resolved_meta_path}")
-            # Kept in memory next to the meta; only models trained with a devil have one.
-            meta["_devil_booster"] = None
-            if meta.get("devil") and DEVIL_PATH.exists():
-                devil = xgb.Booster()
-                devil.load_model(DEVIL_PATH)
-                meta["_devil_booster"] = devil
             meta["_precip_booster"] = None
             meta["_precip_meta"] = None
             if PRECIP_MODEL_PATH.exists() and resolved_precip_meta is not None:
@@ -497,8 +477,6 @@ def build_rows(hours: int) -> dict:
         precip_prediction = predict_hourly_precip(meta, utc_ms, weather_i)
         night = bool(sun_prediction["is_night"])
         pred_cloud = safe_float(sun_prediction["pred_cloud"])
-        main_cloud = safe_float(sun_prediction["main_cloud"])
-        p_overcast = safe_float(sun_prediction["p_overcast"])
         sun_index = safe_float(sun_prediction["sun_index"])
         label = str(sun_prediction["sun_label"])
         precip_label = precip_prediction.get("precip_label")
@@ -519,8 +497,8 @@ def build_rows(hours: int) -> dict:
                 "temp_c": None if temp_c is None else round(temp_c, 1),
                 "wind_ms": None if wind_ms is None else round(wind_ms, 1),
                 "pred_cloud": None if pred_cloud is None else round(pred_cloud, 1),
-                "main_cloud": None if main_cloud is None else round(main_cloud, 1),
-                "p_overcast": None if p_overcast is None else round(p_overcast, 3),
+                # Scores restart from the first okta forecast (see forecast_eval.okta_live_from).
+                "cloud_model": meta.get("cloud_target", "percent"),
                 "sun_index": None if sun_index is None else round(sun_index, 2),
                 "is_night": night,
             }

@@ -7,7 +7,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from model_common import DEVIL_MODEL_FILE, PRECIP_META_FILE, SOLAR_META_FILE, load_meta
+from model_common import PRECIP_META_FILE, SOLAR_META_FILE, load_meta
 
 
 EXPERIMENT_NAME = "uppsala-solar"
@@ -62,11 +62,10 @@ def _load_train_state(path: Path) -> dict[str, Any]:
     }
 
 
-def _summarize_solar_meta(meta: dict[str, Any] | None, devil_exists: bool) -> dict[str, Any] | None:
+def _summarize_solar_meta(meta: dict[str, Any] | None) -> dict[str, Any] | None:
     if meta is None:
         return None
     metrics = meta.get("metrics") or {}
-    devil = meta.get("devil") or {}
     thresholds = meta.get("thresholds") or {}
     features = list(meta.get("feature_order") or [])
     return {
@@ -87,13 +86,6 @@ def _summarize_solar_meta(meta: dict[str, Any] | None, devil_exists: bool) -> di
             "sunny_idx": _round_opt(thresholds.get("sunny_idx"), 2),
             "mixed_idx": _round_opt(thresholds.get("mixed_idx"), 2),
             "source": thresholds.get("source"),
-        },
-        "devil": {
-            "active": bool(devil) and devil_exists,
-            "threshold": _round_opt(devil.get("threshold"), 2),
-            "val_mae_with": _round_opt(devil.get("val_mae_with"), 2),
-            "tune_mae_without": _round_opt(devil.get("tune_mae_without"), 2),
-            "tune_mae_with": _round_opt(devil.get("tune_mae_with"), 2),
         },
     }
 
@@ -227,8 +219,8 @@ def _load_mlflow_runs(mlflow_db_path: Path, limit: int, runs_from: datetime | No
                     "promoted": _parse_bool_tag(t.get("promoted")),
                     "precip_saved": _parse_bool_tag(t.get("precip_saved")),
                     "objective": t.get("objective"),
-                    "val_mae": _round_opt(m.get("val_mae"), 2),
-                    "val_mae_with_devil": _round_opt(m.get("val_mae_with_devil"), 2),
+                    # Runs from before the okta model logged their final MAE (with the devil) separately.
+                    "val_mae": _round_opt(m.get("val_mae_with_devil", m.get("val_mae")), 2),
                     "val_rmse": _round_opt(m.get("val_rmse"), 2),
                     "val_r2": _round_opt(m.get("val_r2"), 3),
                     "precip_val_accuracy": _round_opt(m.get("precip_val_accuracy"), 1, scale=100.0),
@@ -252,9 +244,8 @@ def build_model_status(
 ) -> dict[str, Any]:
     solar_meta = load_meta(model_dir / SOLAR_META_FILE)
     precip_meta = load_meta(model_dir / PRECIP_META_FILE)
-    devil_exists = (model_dir / DEVIL_MODEL_FILE).exists()
     runs, total_runs, latest_promoted = _load_mlflow_runs(mlflow_db_path, limit=limit, runs_from=runs_from)
-    solar_summary = _summarize_solar_meta(solar_meta, devil_exists=devil_exists)
+    solar_summary = _summarize_solar_meta(solar_meta)
     if solar_summary is not None and latest_promoted["solar"] is not None:
         solar_summary["run_name"] = latest_promoted["solar"]["name"]
         solar_summary["promoted_at_utc"] = latest_promoted["solar"]["at_utc"]
