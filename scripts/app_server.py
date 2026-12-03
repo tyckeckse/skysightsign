@@ -38,7 +38,7 @@ from model_common import (
     time_features,
 )
 from model_status import build_model_status
-from extra_models import EXTRA_FEATURES, add_extra_cloud
+from extra_models import EXTRA_FEATURES, EXTRA_PRECIP_FEATURES, add_extra_models
 from precip_model import (
     PRECIP_ACTIVE_LABELS,
     PRECIP_EXTRA_HOURLY,
@@ -109,7 +109,7 @@ def hourly_is_day(hourly: dict, i: int) -> bool:
 
 def hourly_weather(hourly: dict, i: int) -> dict[str, float | None]:
     weather = {}
-    for name in list(dict.fromkeys(WEATHER_FEATURES + PRECIP_EXTRA_HOURLY + ICON_FEATURES + EXTRA_FEATURES + CLOUD_NEIGHBOR_FEATURES + PRECIP_NEIGHBOR_FEATURES)):
+    for name in list(dict.fromkeys(WEATHER_FEATURES + PRECIP_EXTRA_HOURLY + ICON_FEATURES + EXTRA_FEATURES + EXTRA_PRECIP_FEATURES + CLOUD_NEIGHBOR_FEATURES + PRECIP_NEIGHBOR_FEATURES)):
         values = hourly.get(name) or []
         weather[name] = safe_float(values[i]) if i < len(values) else None
     return weather
@@ -293,7 +293,7 @@ def fetch_forecast() -> dict:
     response.raise_for_status()
     payload = response.json()
     add_icon_features(FORECAST_URL, params, payload.setdefault("hourly", {}))
-    add_extra_cloud(FORECAST_URL, params, payload["hourly"])
+    add_extra_models(FORECAST_URL, params, payload["hourly"])
     add_neighbor_hours(payload["hourly"])
     return payload
 
@@ -313,7 +313,7 @@ def fetch_daily_forecast(forecast_days: int) -> dict:
     response.raise_for_status()
     payload = response.json()
     add_icon_features(FORECAST_URL, params, payload.setdefault("hourly", {}))
-    add_extra_cloud(FORECAST_URL, params, payload["hourly"])
+    add_extra_models(FORECAST_URL, params, payload["hourly"])
     add_neighbor_hours(payload["hourly"])
     return payload
 
@@ -360,10 +360,6 @@ def build_daily_sun_summary(payload: dict, booster: xgb.Booster, meta: dict) -> 
         if precip_pred.get("precip_label") is not None:
             day_bucket["precip"].append(precip_pred)
 
-    precip_meta = meta.get("_precip_meta") or {}
-    precip_threshold = float(precip_meta.get("precip_threshold", 0.40))
-    sleet_mix_ratio = float(precip_meta.get("sleet_mix_ratio", 0.30))
-
     summary: dict[str, dict[str, Any]] = {}
     for date_str, values in grouped.items():
         sun_values = values["sun_index"]
@@ -376,7 +372,7 @@ def build_daily_sun_summary(payload: dict, booster: xgb.Booster, meta: dict) -> 
             cloud_cover_mean = round(sum(cloud_values) / len(cloud_values), 1)
         sun_label = None if sun_index_mean is None else classify_from_sun_index(meta, sun_index_mean)
         precip_summary = (
-            aggregate_daily_precip(values["precip"], precip_threshold=precip_threshold, sleet_mix_ratio=sleet_mix_ratio)
+            aggregate_daily_precip(values["precip"])
             if values["precip"]
             else {"precip_label": None, "precip_intensity": None, "p_precip_max": None}
         )

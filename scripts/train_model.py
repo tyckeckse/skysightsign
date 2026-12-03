@@ -38,14 +38,13 @@ from model_common import (
     time_features,
     to_okta,
 )
-from extra_models import EXTRA_FEATURES, add_extra_cloud
+from extra_models import EXTRA_FEATURES, EXTRA_PRECIP_FEATURES, add_extra_models
 from precip_model import (
     PRECIP_EXTRA_HOURLY,
     PRECIP_META_FILE,
     PRECIP_MODEL_FILE,
     fetch_smhi_precip_obs,
     precip_duel,
-    retune_live_threshold,
     train_precip_model,
 )
 from mlflow import MlflowClient
@@ -171,13 +170,13 @@ def fetch_history(history_days: int) -> Dataset:
     response.raise_for_status()
     hourly = response.json().get("hourly", {})
     add_icon_features(FORECAST_HISTORY_URL, params, hourly, timeout=300)
-    add_extra_cloud(FORECAST_HISTORY_URL, params, hourly, timeout=300)
+    add_extra_models(FORECAST_HISTORY_URL, params, hourly, timeout=300)
     add_neighbor_hours(hourly)
 
     times = hourly.get("time", [])
     # dtype=float turns missing (None) values into NaN; build_features skips rows missing MODEL_INPUTS.
     # Extra models may stay NaN: ECMWF's archive starts later than the others.
-    weather_keys = list(dict.fromkeys(MODEL_INPUTS + PRECIP_EXTRA_HOURLY + PRECIP_NEIGHBOR_FEATURES + EXTRA_FEATURES))
+    weather_keys = list(dict.fromkeys(MODEL_INPUTS + PRECIP_EXTRA_HOURLY + PRECIP_NEIGHBOR_FEATURES + EXTRA_FEATURES + EXTRA_PRECIP_FEATURES))
     weather = {name: np.array(hourly.get(name, []), dtype=float) for name in weather_keys}
     is_day = np.array(hourly.get("is_day", []), dtype=float)
 
@@ -581,7 +580,6 @@ def train() -> None:
                 val_precip_f1=precip_metrics["val_precip_f1"],
                 val_rain_f1=precip_metrics["val_rain_f1"],
                 val_snow_f1=precip_metrics["val_snow_f1"],
-                precip_threshold=precip_meta["precip_threshold"],
                 train_rows=precip_metrics["train_rows"],
                 val_rows=precip_metrics["val_rows"],
             )
@@ -618,7 +616,6 @@ def train() -> None:
                     "precip_val_f1": float(precip_metrics["val_precip_f1"]),
                     "precip_rain_f1": float(precip_metrics["val_rain_f1"]),
                     "precip_snow_f1": float(precip_metrics["val_snow_f1"]),
-                    "precip_threshold": float(precip_meta["precip_threshold"]),
                 }
             )
             mlflow.log_metric("unseen_rows", unseen_rows)
@@ -647,13 +644,6 @@ def train() -> None:
         if save_precip:
             precip_booster.save_model(precip_model_path)
             save_meta(precip_meta_path, precip_meta)
-        elif precip_duel_result["champion_logloss"] is not None:
-            # The live model stays, but its threshold is re-picked for accuracy on the hours it has not seen.
-            precip_champion_meta["precip_threshold"] = retune_live_threshold(
-                precip_champion, precip_champion_meta, precip_x_val, precip_y_val, precip_val_times
-            )
-            save_meta(precip_meta_path, precip_champion_meta)
-            logger.info(kv(svc="train", event="precip_threshold_retuned", precip_threshold=precip_champion_meta["precip_threshold"]))
         logger.info(
             kv(
                 svc="train",

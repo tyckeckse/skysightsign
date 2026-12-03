@@ -34,44 +34,26 @@ class SmhiCodeMappingTest(unittest.TestCase):
 
 
 class ClassifyPrecipProbsTest(unittest.TestCase):
-    def test_dry_hour_below_threshold_returns_inget(self):
-        out = pm.classify_precip_probs([0.80, 0.15, 0.04, 0.01], precip_threshold=0.40)
+    def test_most_likely_class_wins(self):
+        self.assertEqual(pm.classify_precip_probs([0.80, 0.15, 0.04, 0.01])["precip_label"], "Inget")
+        self.assertEqual(pm.classify_precip_probs([0.20, 0.72, 0.06, 0.02])["precip_label"], "Regn")
+        self.assertEqual(pm.classify_precip_probs([0.15, 0.05, 0.78, 0.02])["precip_label"], "Sno")
+        self.assertEqual(pm.classify_precip_probs([0.20, 0.20, 0.20, 0.40])["precip_label"], "Snoblandat")
+
+    def test_no_precipitation_wins_even_when_wet_types_add_up_to_half(self):
+        # 50 % wet in total, but no single wet type is as likely as "none".
+        out = pm.classify_precip_probs([0.50, 0.20, 0.14, 0.16])
         self.assertEqual(out["precip_label"], "Inget")
-        self.assertAlmostEqual(out["p_precip"], 0.2, places=3)
-
-    def test_clear_rain_and_snow_winners(self):
-        rain = pm.classify_precip_probs([0.20, 0.72, 0.06, 0.02], precip_threshold=0.40)
-        snow = pm.classify_precip_probs([0.15, 0.05, 0.78, 0.02], precip_threshold=0.40)
-        self.assertEqual(rain["precip_label"], "Regn")
-        self.assertEqual(snow["precip_label"], "Sno")
-
-    def test_sleet_via_direct_probability_or_rain_snow_mix(self):
-        direct = pm.classify_precip_probs([0.25, 0.35, 0.20, 0.20], precip_threshold=0.40, sleet_threshold=0.15)
-        mixed = pm.classify_precip_probs([0.20, 0.42, 0.36, 0.02], precip_threshold=0.40, sleet_mix_ratio=0.30)
-        self.assertEqual(direct["precip_label"], "Snoblandat")
-        self.assertEqual(mixed["precip_label"], "Snoblandat")
+        self.assertAlmostEqual(out["p_precip"], 0.5, places=3)
 
 
-class ThresholdAndDailyAggregationTest(unittest.TestCase):
-    def test_choose_precip_threshold_separates_wet_and_dry(self):
-        probs = np.array([
-            [0.90, 0.08, 0.01, 0.01],
-            [0.85, 0.10, 0.04, 0.01],
-            [0.25, 0.70, 0.04, 0.01],
-            [0.20, 0.05, 0.74, 0.01],
-        ])
-        y = np.array([0, 0, 1, 2])
-        threshold, acc = pm.choose_precip_threshold(probs, y)
-        self.assertGreaterEqual(threshold, 0.20)
-        self.assertLessEqual(threshold, 0.75)
-        self.assertEqual(acc, 1.0)
-
+class DailyAggregationTest(unittest.TestCase):
     def test_daily_ignores_single_low_confidence_hour(self):
         hours = [
             {"precip_label": "Inget", "p_precip": 0.1, "p_rain": 0.05, "p_snow": 0.05, "p_sleet": 0.0},
             {"precip_label": "Regn", "p_precip": 0.42, "p_rain": 0.38, "p_snow": 0.03, "p_sleet": 0.01},
         ]
-        out = pm.aggregate_daily_precip(hours, precip_threshold=0.40)
+        out = pm.aggregate_daily_precip(hours)
         self.assertEqual(out["precip_label"], "Inget")
 
     def test_daily_needs_a_quarter_of_daytime_hours_wet(self):
@@ -94,13 +76,13 @@ class ThresholdAndDailyAggregationTest(unittest.TestCase):
             {"precip_label": "Sno", "p_precip": 0.48, "p_rain": 0.05, "p_snow": 0.42, "p_sleet": 0.01},
             {"precip_label": "Sno", "p_precip": 0.50, "p_rain": 0.04, "p_snow": 0.45, "p_sleet": 0.01},
         ]
-        self.assertEqual(pm.aggregate_daily_precip(snow_day, precip_threshold=0.40)["precip_label"], "Sno")
+        self.assertEqual(pm.aggregate_daily_precip(snow_day)["precip_label"], "Sno")
 
         mixed_day = [
             {"precip_label": "Regn", "p_precip": 0.70, "p_rain": 0.65, "p_snow": 0.04, "p_sleet": 0.01},
             {"precip_label": "Sno", "p_precip": 0.65, "p_rain": 0.05, "p_snow": 0.58, "p_sleet": 0.02},
         ]
-        self.assertEqual(pm.aggregate_daily_precip(mixed_day, precip_threshold=0.40)["precip_label"], "Snoblandat")
+        self.assertEqual(pm.aggregate_daily_precip(mixed_day)["precip_label"], "Snoblandat")
 
 
 class PrecipDuelTest(unittest.TestCase):
@@ -144,13 +126,6 @@ class PrecipDuelTest(unittest.TestCase):
         other_inputs = {**self.meta, "feature_order": ["cloud_cover"]}
         self.assertTrue(pm.precip_duel(model, model, other_inputs, self.x, self.y, self.times, 48)["save"])
 
-
-    def test_retune_live_threshold_uses_only_unseen_hours(self):
-        model = self._model(self.y, 30)
-        meta = {**self.meta, "history_end": self.times[59].isoformat()}
-        with mock.patch.object(pm, "choose_precip_threshold", return_value=(0.55, 1.0)) as choose:
-            self.assertEqual(pm.retune_live_threshold(model, meta, self.x, self.y, self.times), 0.55)
-        self.assertEqual(len(choose.call_args.args[1]), 60)
 
 class PrecipIntensityTest(unittest.TestCase):
     def test_snow_uses_snowfall_and_rain_uses_precipitation(self):

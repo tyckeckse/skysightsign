@@ -110,8 +110,6 @@ def _summarize_precip_meta(meta: dict[str, Any] | None) -> dict[str, Any] | None
         "val_rain_f1": _round_opt(metrics.get("val_rain_f1"), 1, scale=100.0),
         "val_snow_f1": _round_opt(metrics.get("val_snow_f1"), 1, scale=100.0),
         "val_mlogloss": _round_opt(metrics.get("val_mlogloss"), 3),
-        "precip_threshold": _round_opt(meta.get("precip_threshold"), 2),
-        "sleet_threshold": _round_opt(meta.get("sleet_threshold"), 2),
     }
 
 

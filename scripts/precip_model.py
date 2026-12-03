@@ -14,6 +14,7 @@ from typing import Any
 import numpy as np
 import requests
 import xgboost as xgb
+from extra_models import EXTRA_PRECIP_FEATURES
 from icon_features import ICON_FEATURES
 from model_common import PRECIP_META_FILE, PRECIP_MODEL_FILE, PRECIP_NEIGHBOR_FEATURES, WEATHER_FEATURES, time_features
 
@@ -36,7 +37,9 @@ PRECIP_EXTRA_HOURLY = [
 
 BASE_WEATHER_FEATURES = WEATHER_FEATURES
 
-PRECIP_WEATHER_INPUTS = BASE_WEATHER_FEATURES + PRECIP_EXTRA_HOURLY + ICON_FEATURES + PRECIP_NEIGHBOR_FEATURES
+PRECIP_WEATHER_INPUTS = (
+    BASE_WEATHER_FEATURES + PRECIP_EXTRA_HOURLY + ICON_FEATURES + PRECIP_NEIGHBOR_FEATURES + EXTRA_PRECIP_FEATURES
+)
 PRECIP_FEATURE_ORDER = PRECIP_WEATHER_INPUTS + [
     "hour_sin",
     "hour_cos",
@@ -75,10 +78,8 @@ _NONE_CODES = (
     | {508}
 )
 
-PRECIP_THRESHOLDS = [round(0.20 + 0.05 * i, 2) for i in range(12)]  # 0.20 ... 0.75
-DEFAULT_PRECIP_THRESHOLD = 0.40
-DEFAULT_SLEET_THRESHOLD = 0.15
-DEFAULT_SLEET_MIX_RATIO = 0.30
+# Daily summary only: a day whose wet hours mix rain and snow this much is called sleet.
+DAILY_SLEET_MIX_RATIO = 0.30
 DAILY_PRECIP_MIN_SHARE = 0.25
 DAILY_PRECIP_MIN_HOURS = 2
 
@@ -168,7 +169,7 @@ def build_precip_features(
         if not np.all(np.isfinite(req_vals)):
             continue
 
-        optional = ICON_FEATURES + PRECIP_NEIGHBOR_FEATURES  # may be missing (NaN); XGBoost handles gaps
+        optional = ICON_FEATURES + PRECIP_NEIGHBOR_FEATURES + EXTRA_PRECIP_FEATURES  # may be missing (NaN); XGBoost handles gaps
         icon_vals = [float(weather[name][i]) if name in weather else math.nan for name in optional]
         iso = raw_time + "Z" if not raw_time.endswith("Z") else raw_time
         dt = datetime.fromisoformat(iso.replace("Z", "+00:00")).astimezone(timezone.utc)
@@ -194,46 +195,15 @@ def _binary_f1(y_true_pos: np.ndarray, y_pred_pos: np.ndarray) -> float:
     return float(2.0 * precision * recall / (precision + recall))
 
 
-def choose_precip_threshold(probs: np.ndarray, y_true: np.ndarray) -> tuple[float, float]:
-    """Pick the P(precip) threshold that maximizes hourly 4-class accuracy on held-out hours.
+def classify_precip_probs(probs: np.ndarray | list[float]) -> dict[str, Any]:
+    """Turn 4-class probabilities [Inget, Regn, Sno, Snoblandat] into the most likely label and a confidence dict.
 
-    Accuracy is what the page scores. F1 favored catching wet hours and gave too many false rain hours.
+    The most likely class is right more often than any other single choice. Hand-tuned thresholds did no better.
     """
-    y_true = np.asarray(y_true, dtype=int)
-    best_t = DEFAULT_PRECIP_THRESHOLD
-    best_acc = -1.0
-    for t in PRECIP_THRESHOLDS:
-        preds = [CLASS_TO_ID[classify_precip_probs(p, precip_threshold=t)["precip_label"]] for p in probs]
-        acc = float(np.mean(np.array(preds) == y_true))
-        if acc > best_acc + 1e-12:
-            best_t = t
-            best_acc = acc
-    return best_t, max(0.0, best_acc)
-
-
-def classify_precip_probs(
-    probs: np.ndarray | list[float],
-    precip_threshold: float = DEFAULT_PRECIP_THRESHOLD,
-    sleet_threshold: float = DEFAULT_SLEET_THRESHOLD,
-    sleet_mix_ratio: float = DEFAULT_SLEET_MIX_RATIO,
-) -> dict[str, Any]:
-    """Turn 4-class probabilities [Inget, Regn, Sno, Snoblandat] into a precipitation label and confidence dict."""
     arr = [float(v) for v in probs]
     p_none, p_rain, p_snow, p_sleet = arr[0], arr[1], arr[2], arr[3]
     p_precip = max(0.0, min(1.0, 1.0 - p_none))
-
-    if p_precip < precip_threshold:
-        label = "Inget"
-    elif p_sleet >= sleet_threshold:
-        label = "Snoblandat"
-    else:
-        rain_snow_sum = p_rain + p_snow
-        if rain_snow_sum > 0.0 and min(p_rain, p_snow) / rain_snow_sum >= sleet_mix_ratio:
-            label = "Snoblandat"
-        elif p_snow >= p_rain:
-            label = "Sno"
-        else:
-            label = "Regn"
+    label = PRECIP_CLASSES[int(np.argmax(arr))]
 
     return {
         "precip_label": label,
@@ -273,26 +243,17 @@ def predict_precip_for_hour(
     fv = [values.get(name) for name in feature_order]
     x = np.array([fv], dtype=float)
     probs = booster.predict(xgb.DMatrix(x, feature_names=feature_order))[0]
-    out = classify_precip_probs(
-        probs,
-        precip_threshold=float(meta.get("precip_threshold", DEFAULT_PRECIP_THRESHOLD)),
-        sleet_threshold=float(meta.get("sleet_threshold", DEFAULT_SLEET_THRESHOLD)),
-        sleet_mix_ratio=float(meta.get("sleet_mix_ratio", DEFAULT_SLEET_MIX_RATIO)),
-    )
+    out = classify_precip_probs(probs)
     out["precip_intensity"] = precip_intensity(out["precip_label"], weather)
     return out
 
 
-def aggregate_daily_precip(
-    hourly_preds: list[dict[str, Any]],
-    precip_threshold: float = DEFAULT_PRECIP_THRESHOLD,
-    sleet_mix_ratio: float = DEFAULT_SLEET_MIX_RATIO,
-) -> dict[str, Any]:
+def aggregate_daily_precip(hourly_preds: list[dict[str, Any]]) -> dict[str, Any]:
     """Summarize all daytime hourly precipitation predictions into a single daily precipitation label.
 
     The day's label replaces the sky label in the UI, so a short shower must not turn a sunny day into "Regn":
     it triggers only when a real share of daytime hours is wet (>= DAILY_PRECIP_MIN_SHARE, at least
-    DAILY_PRECIP_MIN_HOURS). `precip_threshold` is kept for API compatibility; the hourly labels already use it.
+    DAILY_PRECIP_MIN_HOURS).
     """
     if not hourly_preds:
         return {"precip_label": "Inget", "precip_intensity": None, "p_precip_max": None}
@@ -314,7 +275,7 @@ def aggregate_daily_precip(
         label = "Snoblandat"
     elif "Regn" in active_labels and "Sno" in active_labels:
         label = "Snoblandat"
-    elif rain_snow_sum > 0.0 and min(rain_mass, snow_mass) / rain_snow_sum >= sleet_mix_ratio:
+    elif rain_snow_sum > 0.0 and min(rain_mass, snow_mass) / rain_snow_sum >= DAILY_SLEET_MIX_RATIO:
         label = "Snoblandat"
     elif snow_mass >= rain_mass:
         label = "Sno"
@@ -377,23 +338,6 @@ def precip_duel(
     return result
 
 
-def retune_live_threshold(
-    champion: xgb.Booster,
-    champion_meta: dict,
-    x_val: np.ndarray,
-    y_val: np.ndarray,
-    val_times: list[datetime],
-) -> float:
-    """Pick the live model's threshold for accuracy on hours newer than its training data.
-
-    Used when the live model wins the duel, so a better threshold does not wait for a better model.
-    """
-    unseen = np.array([t > datetime.fromisoformat(champion_meta["history_end"]) for t in val_times], dtype=bool)
-    probs = champion.predict(xgb.DMatrix(x_val[unseen], feature_names=PRECIP_FEATURE_ORDER))
-    threshold, _ = choose_precip_threshold(probs, y_val[unseen])
-    return threshold
-
-
 def train_precip_model(
     times: list[str],
     weather: dict[str, np.ndarray],
@@ -403,7 +347,7 @@ def train_precip_model(
 ) -> tuple[xgb.Booster, dict[str, Any], tuple[np.ndarray, np.ndarray, list[datetime]]]:
     """Train the 4-class precipitation classifier on the oldest 80% of hours.
 
-    The newest 20% is split in two: a tuning window (early stopping, precip threshold) and a later holdout
+    The newest 20% is split in two: a tuning window (early stopping) and a later holdout
     that nothing in this run is fitted on. Metrics are reported on the holdout, and its rows (x, y, times)
     are returned so the caller can duel against the live model on them.
     """
@@ -441,13 +385,11 @@ def train_precip_model(
         verbose_eval=False,
     )
 
-    precip_threshold, tune_accuracy = choose_precip_threshold(booster.predict(dtune), y_tune)
-
     val_probs = booster.predict(dval)
     val_logloss = _multiclass_logloss(val_probs, y_val)
 
     val_preds = np.array(
-        [CLASS_TO_ID[classify_precip_probs(p, precip_threshold=precip_threshold)["precip_label"]] for p in val_probs],
+        [CLASS_TO_ID[classify_precip_probs(p)["precip_label"]] for p in val_probs],
         dtype=int,
     )
     val_precip_f1 = _binary_f1(y_val > 0, val_preds > 0)
@@ -457,19 +399,15 @@ def train_precip_model(
 
     class_counts = {name: int(np.sum(y == idx)) for idx, name in enumerate(PRECIP_CLASSES)}
     meta = {
-        "version": 1,
+        "version": 2,
         "model_file": PRECIP_MODEL_FILE,
         "classes": list(PRECIP_CLASSES),
         "feature_order": list(PRECIP_FEATURE_ORDER),
         "target": "smhi_param13_present_weather",
-        "precip_threshold": float(precip_threshold),
-        "sleet_threshold": float(DEFAULT_SLEET_THRESHOLD),
-        "sleet_mix_ratio": float(DEFAULT_SLEET_MIX_RATIO),
         "class_counts": class_counts,
         "metrics": {
             "val_mlogloss": round(val_logloss, 5),
             "val_accuracy": round(val_accuracy, 4),
-            "tune_accuracy": round(tune_accuracy, 4),
             "val_precip_f1": round(val_precip_f1, 4),
             "val_rain_f1": round(val_rain_f1, 4),
             "val_snow_f1": round(val_snow_f1, 4),

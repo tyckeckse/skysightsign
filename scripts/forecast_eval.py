@@ -267,7 +267,8 @@ def build_performance(log_path: Path, days: int) -> dict:
     # Clean slate: only forecasts made from SCORE_FROM_UTC (and with the okta model live) are scored.
     # Older log lines are kept, since they hold SMHI forecasts we may train on later.
     rows = drop_duplicate_rows(read_log(log_path))
-    start = max(okta_live_from(rows) or datetime.now(timezone.utc), SCORE_FROM_UTC)
+    new_models_from = okta_live_from(rows) or datetime.now(timezone.utc)
+    start = max(new_models_from, SCORE_FROM_UTC)
     try:
         obs = fetch_recent_obs()
     except requests.RequestException:
@@ -275,7 +276,8 @@ def build_performance(log_path: Path, days: int) -> dict:
     result = score(rows, obs, days, issued_from=start)
     p_start = precip_live_from(rows)
     if p_start is not None:
-        p_start = max(p_start, PRECIP_SCORE_FROM_UTC)
+        # The most-likely-class precipitation labels arrived in the same training as the okta model.
+        p_start = max(p_start, PRECIP_SCORE_FROM_UTC, new_models_from)
     try:
         precip_obs = fetch_recent_precip_obs() if p_start is not None else {}
     except requests.RequestException:
