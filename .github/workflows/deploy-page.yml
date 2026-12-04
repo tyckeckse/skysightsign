@@ -31,7 +31,7 @@ jobs:
       - name: Copy the live data
         run: |
           mkdir -p site/api-data
-          for name in forecast-classes forecast-daily performance model-status; do
+          for name in forecast-classes forecast-daily; do
             curl -fsS --retry 3 -o "site/api-data/$name.json" "https://skysightsign.vercel.app/api-data/$name.json"
           done
       - name: Deploy to Vercel
