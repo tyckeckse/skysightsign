@@ -10,7 +10,7 @@ import os
 import time
 from contextlib import contextmanager
 from dataclasses import dataclass
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
 import mlflow
@@ -51,6 +51,9 @@ from mlflow import MlflowClient
 
 
 DEFAULT_HISTORY_DAYS = 1400  # ~start of MET Nordic (MEPS) in Open-Meteo forecast history, Dec 2022
+HISTORY_CHUNK_DAYS = 365  # Open-Meteo's historical forecast API times out on multi-year single requests
+FETCH_RETRY_ATTEMPTS = 3
+FETCH_RETRY_BACKOFF_S = 5
 # Features: past Open-Meteo forecasts. Target: cloud cover observed by SMHI at Uppsala Flygplats.
 FORECAST_HISTORY_URL = "https://historical-forecast-api.open-meteo.com/v1/forecast"
 SMHI_CLOUD_URL = "https://opendata-download-metobs.smhi.se/api/version/latest/parameter/16/station/97530/period"
@@ -154,23 +157,56 @@ def fetch_smhi_cloud_obs() -> dict[str, float]:
     return obs
 
 
+def _date_chunks(start_date: date, end_date: date, chunk_days: int = HISTORY_CHUNK_DAYS) -> list[tuple[date, date]]:
+    chunks: list[tuple[date, date]] = []
+    cur = start_date
+    while cur <= end_date:
+        chunk_end = min(cur + timedelta(days=chunk_days - 1), end_date)
+        chunks.append((cur, chunk_end))
+        cur = chunk_end + timedelta(days=1)
+    return chunks
+
+
+def _get_json_with_retry(
+    url: str,
+    params: dict[str, str],
+    timeout: int = 120,
+    attempts: int = FETCH_RETRY_ATTEMPTS,
+) -> dict:
+    for attempt in range(1, attempts + 1):
+        try:
+            response = requests.get(url, params=params, timeout=timeout)
+            response.raise_for_status()
+            return response.json()
+        except requests.RequestException:
+            if attempt == attempts:
+                raise
+            time.sleep(FETCH_RETRY_BACKOFF_S * attempt)
+    raise RuntimeError("Unreachable")
+
+
 def fetch_history(history_days: int) -> Dataset:
     end_date = datetime.now(timezone.utc).date() - timedelta(days=1)
     start_date = end_date - timedelta(days=history_days)
     hourly_fields = list(dict.fromkeys(WEATHER_FEATURES + PRECIP_EXTRA_HOURLY + ["is_day"]))
-    params = {
+    base_params = {
         "latitude": f"{UPPSALA_LAT:.4f}",
         "longitude": f"{UPPSALA_LON:.4f}",
-        "start_date": start_date.isoformat(),
-        "end_date": end_date.isoformat(),
         "hourly": ",".join(hourly_fields),
         "timezone": "UTC",
     }
-    response = requests.get(FORECAST_HISTORY_URL, params=params, timeout=120)
-    response.raise_for_status()
-    hourly = response.json().get("hourly", {})
-    add_icon_features(FORECAST_HISTORY_URL, params, hourly, timeout=300)
-    add_extra_models(FORECAST_HISTORY_URL, params, hourly, timeout=300)
+    hourly: dict[str, list] = {}
+    for chunk_start, chunk_end in _date_chunks(start_date, end_date):
+        params = {
+            **base_params,
+            "start_date": chunk_start.isoformat(),
+            "end_date": chunk_end.isoformat(),
+        }
+        chunk_hourly = _get_json_with_retry(FORECAST_HISTORY_URL, params=params, timeout=120).get("hourly", {})
+        add_icon_features(FORECAST_HISTORY_URL, params, chunk_hourly, timeout=120)
+        add_extra_models(FORECAST_HISTORY_URL, params, chunk_hourly, timeout=120)
+        for key, values in chunk_hourly.items():
+            hourly.setdefault(key, []).extend(values)
     add_neighbor_hours(hourly)
 
     times = hourly.get("time", [])
