@@ -37,15 +37,28 @@ jobs:
       TRAIN: ${{ inputs.train == true }}
     steps:
       - uses: actions/checkout@v7
-      - uses: actions/setup-python@v7
+      - id: setup-python
+        uses: actions/setup-python@v7
         with:
           python-version: "3.14"
-          cache: pip
-      - name: Install (MLflow only when training)
+      - name: Cache inference venv and Vercel CLI
+        id: tools-cache
+        uses: actions/cache@v6
+        with:
+          path: |
+            .venv
+            ~/.vercel-cli
+          key: tools-py-${{ steps.setup-python.outputs.python-version }}-${{ hashFiles('requirements.txt') }}-vercel-66.6.0
+      - name: Install inference deps and Vercel CLI
+        if: steps.tools-cache.outputs.cache-hit != 'true'
         run: |
+          python -m venv .venv
           grep -v '^mlflow' requirements.txt > "$RUNNER_TEMP/requirements.txt"
-          pip install -r "$RUNNER_TEMP/requirements.txt"
-          if [ "$TRAIN" = "true" ]; then pip install -r requirements.txt; fi
+          .venv/bin/pip install --no-cache-dir -r "$RUNNER_TEMP/requirements.txt"
+          npm install --prefix ~/.vercel-cli --no-audit --no-fund vercel@66.6.0
+      - name: Install training deps (only when training)
+        if: env.TRAIN == 'true'
+        run: pip install -r requirements.txt
       - name: Restore newest state
         run: |
           asset=$(gh release view state --json assets -q '[.assets[].name | select(startswith("state-"))] | sort | last // empty')
@@ -58,7 +71,7 @@ jobs:
         run: |
           # The weather APIs sometimes time out.
           for attempt in 1 2 3 4 5; do
-            python scripts/update_forecast_cache.py --hours 25 && exit 0
+            .venv/bin/python scripts/update_forecast_cache.py --hours 25 && exit 0
             echo "::warning::Attempt $attempt failed"
             sleep $((attempt * 20))
           done
@@ -87,7 +100,7 @@ jobs:
         run: |
           # The weather APIs sometimes time out.
           for attempt in 1 2 3 4 5; do
-            python scripts/build_static.py --out site && exit 0
+            .venv/bin/python scripts/build_static.py --out site && exit 0
             echo "::warning::Attempt $attempt failed"
             sleep $((attempt * 20))
           done
@@ -114,7 +127,7 @@ jobs:
           # Deploy from outside the repo so only the site is uploaded, without git metadata.
           cp -r site "$RUNNER_TEMP/site"
           cd "$RUNNER_TEMP/site"
-          npx --yes vercel@66.6.0 deploy --prod --yes --token "$VERCEL_TOKEN"
+          ~/.vercel-cli/node_modules/.bin/vercel deploy --prod --yes --token "$VERCEL_TOKEN"
       - name: Report failed training
         if: steps.train.outcome == 'failure'
         run: exit 1
